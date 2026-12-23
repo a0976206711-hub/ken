@@ -2017,17 +2017,6 @@
           /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u7D30\u9805\uFF09"),
           getSubItemsForMajor(task.majorItem).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
         )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-          "select",
-          {
-            value: task.majorItem,
-            onChange: (e) => saveTask(task.id, {
-              majorItem: e.target.value,
-              designStage: getStageFromMajor(e.target.value)
-            }),
-            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
-          },
-          dynamicAllMajors.map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
-        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
           "input",
           {
             type: "date",
