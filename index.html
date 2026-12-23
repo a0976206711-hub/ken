@@ -2,6 +2,7 @@
 <html class="">
     <head>
         <meta charset="utf-8">
+        <meta name="robots" content="noindex, nofollow, noarchive">
         <style>
             .error-boundary {
                 border: 2px dashed rgba(255, 0, 0, 0.3);
@@ -292,6 +293,9 @@
           var K_EXTRA = 'ken_sheets_sync_extra_v1';   // 後端尚未支援的欄位（結案日期 dueDate、實際結案日期 actualEndDate）本機暫存
           var K_PENDING = 'ken_sheets_sync_pending_v1'; // 尚未送出的本機修改
           var K_DUESET = 'ken_sheets_sync_dueset_v1';   // 有填寫「結案日期」的任務 id（結案日期 = 立案日期 + durationDays）
+          var K_STRUCTURE = 'gantt_app_structure_v1';   // v2 新增：大項細項控管（階段 → 大項 → 細項）
+          var K_LOCAL_STRUCTURE = 'ken_sheets_sync_structure_v2'; // 後端尚未支援 structure 時的本機副本
+          var K_PROJECT_ORDER = 'ken_sheets_sync_project_order_v2'; // 後端尚未支援專案排序時的本機順序
           // Google Site 原始預設資料中唯一有填「結案日期」的任務（t_1: 2026-09-23 起 21 天 → 2026-10-14）
           var SEED_DUE = { t_1: '2026-10-14' };
           var INITIAL_ASSIGNEES = ['\u4f0a\u5a77', 'ken', '\u738b\u5efa\u7bc9\u5e2b'];
@@ -326,7 +330,10 @@
           // ---------- 狀態 ----------
           var setters = {};           // React setState：projects / tasks / assignees
           var base = null;            // 最近一次伺服器資料（UI 格式）
-          var cur = { projects: null, tasks: null, assignees: null }; // 畫面上的資料
+          var cur = { projects: null, tasks: null, assignees: null, structure: undefined }; // 畫面上的資料
+          var structureTouched = false; // 使用者是否改過大項細項結構（區分「預設結構」與「使用者設定」）
+          var backendStructure = false; // 後端（v3）是否支援 structure
+          var backendProjectOrder = false; // 後端（v3）是否支援專案排序
           var dirty = false;          // 本機有尚未送出的修改
           var pushing = false;
           var pushTimer = null;
@@ -370,7 +377,33 @@
             var extra = loadExtra();
             var projects = (data.projects || []).map(function (p) { return { id: str(p.id), name: str(p.name) }; });
             var tasks = (data.tasks || []).map(function (t) { return serverTaskToUi(t, extra); });
-            return { projects: projects, tasks: tasks, assignees: Array.isArray(data.assignees) ? data.assignees.map(str) : null };
+            var structure = Array.isArray(data.structure) && data.structure.length ? data.structure : null;
+            return { projects: projects, tasks: tasks, assignees: Array.isArray(data.assignees) ? data.assignees.map(str) : null, structure: structure };
+          }
+
+          // ---------- v2：專案排序（會議議題可拖動專案順序） ----------
+          function reorderProjects(list, order) {
+            if (!Array.isArray(order) || !order.length || !Array.isArray(list)) return list;
+            var m = byId(list), used = {}, out = [];
+            order.forEach(function (id) { if (m[id] && !used[id]) { out.push(m[id]); used[id] = 1; } });
+            list.forEach(function (p) { if (!used[p.id]) out.push(p); });
+            return out;
+          }
+          function orderIds(list) { return (list || []).map(function (p) { return p.id; }); }
+          // 後端不支援排序時：沿用本機記住的順序（只在本機有效）
+          function localOrderFor(list) {
+            if (backendProjectOrder) return list;
+            var o = lsJSON(K_PROJECT_ORDER, null);
+            return Array.isArray(o) ? reorderProjects(list, o) : list;
+          }
+
+          // ---------- v2：大項細項結構 ----------
+          function structureForBoot() {
+            if (backendStructure && base && base.structure) return { structure: base.structure, touched: true };
+            var loc = lsJSON(K_LOCAL_STRUCTURE, null);
+            if (loc && loc.structure) return loc;
+            var own = lsJSON(K_STRUCTURE, null);
+            return own ? { structure: own, touched: false } : null;
           }
 
           function mergedAssignees(serverList, tasks) {
@@ -388,21 +421,30 @@
           // ---------- 攔截 localStorage：程式啟動時提供伺服器資料 ----------
           var boot = null; // {projects, tasks, assignees}
           Storage.prototype.getItem = function (k) {
-            if (this === ls && boot && (k === K_PROJECTS || k === K_TASKS || k === K_ASSIGNEES)) {
+            if (this === ls && boot && (k === K_PROJECTS || k === K_TASKS || k === K_ASSIGNEES || k === K_STRUCTURE)) {
               if (k === K_PROJECTS) return JSON.stringify(boot.projects);
               if (k === K_TASKS) return JSON.stringify(boot.tasks);
+              if (k === K_STRUCTURE) return boot.structure ? JSON.stringify(boot.structure) : null;
               return JSON.stringify(boot.assignees);
             }
             return rawGet.call(this, k);
           };
           Storage.prototype.setItem = function (k, v) {
             var r = rawSet.call(this, k, v);
-            if (this === ls && (k === K_PROJECTS || k === K_TASKS || k === K_ASSIGNEES)) {
+            if (this === ls && (k === K_PROJECTS || k === K_TASKS || k === K_ASSIGNEES || k === K_STRUCTURE)) {
               try {
                 var val = JSON.parse(v);
                 if (k === K_PROJECTS) cur.projects = val;
                 if (k === K_TASKS) cur.tasks = val;
                 if (k === K_ASSIGNEES) cur.assignees = val;
+                if (k === K_STRUCTURE) {
+                  if (cur.structure !== undefined && !sameJSON(cur.structure, val) && !applyingRemote) structureTouched = true;
+                  cur.structure = val;
+                  if (!backendStructure && structureTouched) lsSet(K_LOCAL_STRUCTURE, JSON.stringify({ structure: val, touched: true }));
+                }
+                if (k === K_PROJECTS && !backendProjectOrder && Array.isArray(val)) {
+                  lsSet(K_PROJECT_ORDER, JSON.stringify(val.map(function (p) { return p.id; })));
+                }
                 onLocalSave();
               } catch (e) { console.error('sync parse error', e); }
             }
@@ -422,6 +464,7 @@
                   if (src.indexOf('STORAGE_KEY_PROJECTS') >= 0) setters.projects = pair[1];
                   else if (src.indexOf('STORAGE_KEY_TASKS') >= 0) setters.tasks = pair[1];
                   else if (src.indexOf('STORAGE_KEY_ASSIGNEES') >= 0) setters.assignees = pair[1];
+                  else if (src.indexOf('STORAGE_KEY_STRUCTURE') >= 0) setters.structure = pair[1];
                 }
               } catch (e) {}
               return pair;
@@ -486,6 +529,10 @@
             c.tasks.forEach(function (t) { if (!bt[t.id]) ops.push({ action: 'addTask', task: taskPayload(t, t) }); });
             // 經手人清單
             if (backendAssignees && !sameJSON(b.assignees || [], c.assignees || [])) ops.push({ action: 'setAssignees', assignees: c.assignees || [] });
+            // v2：大項細項結構
+            if (backendStructure && c.structure !== undefined && structureTouched && !sameJSON(b.structure || null, c.structure)) ops.push({ action: 'setStructure', structure: c.structure });
+            // v2：專案順序
+            if (backendProjectOrder && c.projects && !sameJSON(orderIds(b.projects), orderIds(c.projects))) ops.push({ action: 'setProjectOrder', order: orderIds(c.projects) });
             return ops;
           }
 
@@ -536,13 +583,15 @@
             if (applyingRemote) return;
             if (!cur.projects || !cur.tasks) return;
             if (!base) { return; }
+            // 後端尚未支援結構：若本機改過，記下來（僅本機保存，不上傳）
+            if (!backendStructure && structureTouched && cur.structure !== undefined) lsSet(K_LOCAL_STRUCTURE, JSON.stringify({ structure: cur.structure, touched: true }));
             normalizeDue(cur.tasks);
             saveExtrasLocal(cur.tasks);
             var ops = computeOps(base, cur);
             var assigneesLocalChanged = !backendAssignees && cur.assignees && !sameJSON(cur.assignees, base.assigneesLocal || cur.assignees);
             if (ops.length) {
               dirty = true;
-              lsSet(K_PENDING, JSON.stringify({ cur: cur, base: base }));
+              lsSet(K_PENDING, JSON.stringify({ cur: cur, base: base, structureTouched: structureTouched }));
               schedulePush();
             }
           }
@@ -569,12 +618,14 @@
             var t0 = (data.tasks || [])[0];
             backendExtras = !!(t0 && Object.prototype.hasOwnProperty.call(t0, 'actualEndDate')) || data.supportsExtras === true;
             backendAssignees = Object.prototype.hasOwnProperty.call(data, 'assignees');
+            backendStructure = data.supportsStructure === true;
+            backendProjectOrder = data.supportsProjectOrder === true;
           }
 
           function setBase(data) {
             noteBackend(data);
             var ui = serverToUi(data);
-            base = { projects: ui.projects, tasks: ui.tasks, assignees: ui.assignees };
+            base = { projects: localOrderFor(ui.projects), tasks: ui.tasks, assignees: ui.assignees, structure: ui.structure };
             lsSet(K_CACHE, JSON.stringify(data));
           }
 
@@ -604,7 +655,7 @@
                 // 以「送出當下的本機資料」作為基準：若同事同時有修改，伺服器回應會包含那些修改，
                 // 直接拿來當基準會把同事新增的資料誤判成本機刪除。之後的輪詢會把同事的修改合併進來。
                 noteBackend(lastResp);
-                base = { projects: clone(snapshot.projects), tasks: clone(snapshot.tasks), assignees: base.assignees };
+                base = { projects: clone(snapshot.projects), tasks: clone(snapshot.tasks), assignees: base.assignees, structure: snapshot.structure !== undefined ? clone(snapshot.structure) : base.structure };
                 lsSet(K_CACHE, JSON.stringify(lastResp));
               }
               pushing = false;
@@ -635,6 +686,7 @@
             var el = document.activeElement;
             if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return true;
             if (document.querySelector('.fixed.inset-0')) return true; // 有對話框開啟
+            if (document.querySelector('.opacity-60')) return true; // 正在拖動專案排序
             return false;
           }
 
@@ -652,6 +704,8 @@
               out.projects.push(o);
             });
             c.projects.forEach(function (p) { if (!bp[p.id] && !sp[p.id]) out.projects.push(clone(p)); });
+            // 專案順序：本機順序與基準不同（本機有調整）時保留本機順序
+            if (c.projects && !sameJSON(orderIds(b.projects), orderIds(c.projects))) out.projects = reorderProjects(out.projects, orderIds(c.projects));
             var bt = byId(b.tasks), ct = byId(c.tasks);
             var localDelT = {};
             b.tasks.forEach(function (t) { if (!ct[t.id]) localDelT[t.id] = true; });
@@ -681,6 +735,7 @@
           function applyToUi(target, force) {
             var next = { projects: target.projects, tasks: target.tasks };
             if (dirty && !force) next = mergeLocal(base, cur, target);
+            if (!backendProjectOrder && cur.projects) next = { projects: reorderProjects(next.projects, orderIds(cur.projects)), tasks: next.tasks };
             var assignees = mergedAssignees(target.assignees, next.tasks);
             if (cur.assignees && !backendAssignees) assignees = mergedAssignees(null, next.tasks);
             var changed = false;
@@ -689,6 +744,12 @@
               if (!sameJSON(cur.projects, next.projects) && setters.projects) { setters.projects(clone(next.projects)); changed = true; }
               if (!sameJSON(cur.tasks, next.tasks) && setters.tasks) { setters.tasks(clone(next.tasks)); changed = true; }
               if (!sameJSON(cur.assignees, assignees) && setters.assignees && (backendAssignees || !cur.assignees)) { setters.assignees(clone(assignees)); changed = true; }
+              // v2 結構：只有後端提供結構時才套用（且本機沒有尚未送出的結構修改）
+              if (backendStructure && target.structure && setters.structure) {
+                var localStructPending = dirty && !force && base && cur.structure !== undefined && !sameJSON(base.structure || null, cur.structure);
+                var wantStruct = localStructPending ? cur.structure : target.structure;
+                if (!sameJSON(cur.structure, wantStruct)) { setters.structure(clone(wantStruct)); cur.structure = clone(wantStruct); structureTouched = true; changed = true; }
+              }
             } finally {
               setTimeout(function () { applyingRemote = false; }, 300);
             }
@@ -705,10 +766,12 @@
               var ui = serverToUi(data);
               noteBackend(data);
               var remoteChanged = !prevBase || !sameJSON(prevBase.projects, ui.projects) || !sameJSON(prevBase.tasks, ui.tasks) ||
-                (backendAssignees && !sameJSON(prevBase.assignees, ui.assignees));
+                (backendAssignees && !sameJSON(prevBase.assignees, ui.assignees)) ||
+                (backendStructure && !sameJSON(prevBase.structure || null, ui.structure || null));
               if (remoteChanged || force) {
                 if (!force && userBusy()) { fetching = false; return; } // 使用者正在輸入，下次再套用
-                var newBase = { projects: ui.projects, tasks: ui.tasks, assignees: ui.assignees };
+                // 後端支援排序時採用伺服器順序；否則沿用本機順序
+                var newBase = { projects: backendProjectOrder ? ui.projects : (cur.projects ? reorderProjects(ui.projects, orderIds(cur.projects)) : localOrderFor(ui.projects)), tasks: ui.tasks, assignees: ui.assignees, structure: ui.structure };
                 if (dirty && !force) {
                   // 不覆蓋本機未送出修改
                 } else {
@@ -734,17 +797,24 @@
               noteBackend(data);
               var ui = serverToUi(data);
               var assignees = mergedAssignees(ui.assignees, ui.tasks);
-              if (!base) base = { projects: ui.projects, tasks: ui.tasks, assignees: ui.assignees };
+              var uiProjects = localOrderFor(ui.projects);
+              if (!base) base = { projects: uiProjects, tasks: ui.tasks, assignees: ui.assignees, structure: ui.structure };
               if (dirty && cur.projects && cur.tasks) {
                 // 上次關閉前有未送出的修改：顯示合併後的結果
-                var merged = mergeLocal(base, cur, ui);
-                if (fromServer) base = { projects: ui.projects, tasks: ui.tasks, assignees: ui.assignees };
+                var merged = mergeLocal(base, cur, { projects: uiProjects, tasks: ui.tasks });
+                if (fromServer) base = { projects: uiProjects, tasks: ui.tasks, assignees: ui.assignees, structure: ui.structure };
                 boot = { projects: merged.projects, tasks: merged.tasks, assignees: mergedAssignees(ui.assignees, merged.tasks) };
               } else {
-                base = { projects: ui.projects, tasks: ui.tasks, assignees: ui.assignees };
-                boot = { projects: ui.projects, tasks: ui.tasks, assignees: assignees };
+                base = { projects: uiProjects, tasks: ui.tasks, assignees: ui.assignees, structure: ui.structure };
+                boot = { projects: uiProjects, tasks: ui.tasks, assignees: assignees };
               }
-              cur = { projects: clone(boot.projects), tasks: clone(boot.tasks), assignees: clone(boot.assignees) };
+              var sb = structureForBoot();
+              boot.structure = sb ? sb.structure : null;
+              structureTouched = !!(sb && sb.touched);
+              if (dirty && pending0 && pending0.cur && pending0.cur.structure !== undefined && pending0.structureTouched) {
+                boot.structure = pending0.cur.structure; structureTouched = true;
+              }
+              cur = { projects: clone(boot.projects), tasks: clone(boot.tasks), assignees: clone(boot.assignees), structure: boot.structure ? clone(boot.structure) : undefined };
             }
             releaseMount();
             if (dirty) schedulePush();
@@ -770,7 +840,7 @@
           });
 
           window.__kenSync = {
-            state: function () { return { base: base, cur: cur, dirty: dirty, online: online, setters: Object.keys(setters), backendExtras: backendExtras, backendAssignees: backendAssignees }; },
+            state: function () { return { base: base, cur: cur, dirty: dirty, online: online, setters: Object.keys(setters), backendExtras: backendExtras, backendAssignees: backendAssignees, backendStructure: backendStructure, backendProjectOrder: backendProjectOrder, structureTouched: structureTouched }; },
             refresh: function () { return fetchRemote(true); }
           };
         })();
@@ -950,8 +1020,22 @@
     return Component;
   };
 
-  // node_modules/lucide-react/dist/esm/icons/building-2.js
+  // node_modules/lucide-react/dist/esm/icons/arrow-down.js
   var __iconNode = [
+    ["path", { d: "M12 5v14", key: "s699le" }],
+    ["path", { d: "m19 12-7 7-7-7", key: "1idqje" }]
+  ];
+  var ArrowDown = createLucideIcon("arrow-down", __iconNode);
+
+  // node_modules/lucide-react/dist/esm/icons/arrow-up.js
+  var __iconNode2 = [
+    ["path", { d: "m5 12 7-7 7 7", key: "hav0vg" }],
+    ["path", { d: "M12 19V5", key: "x0mq9r" }]
+  ];
+  var ArrowUp = createLucideIcon("arrow-up", __iconNode2);
+
+  // node_modules/lucide-react/dist/esm/icons/building-2.js
+  var __iconNode3 = [
     ["path", { d: "M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z", key: "1b4qmf" }],
     ["path", { d: "M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2", key: "i71pzd" }],
     ["path", { d: "M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2", key: "10jefs" }],
@@ -960,23 +1044,31 @@
     ["path", { d: "M10 14h4", key: "kelpxr" }],
     ["path", { d: "M10 18h4", key: "1ulq68" }]
   ];
-  var Building2 = createLucideIcon("building-2", __iconNode);
+  var Building2 = createLucideIcon("building-2", __iconNode3);
 
   // node_modules/lucide-react/dist/esm/icons/circle-check.js
-  var __iconNode2 = [
+  var __iconNode4 = [
     ["circle", { cx: "12", cy: "12", r: "10", key: "1mglay" }],
     ["path", { d: "m9 12 2 2 4-4", key: "dzmm74" }]
   ];
-  var CircleCheck = createLucideIcon("circle-check", __iconNode2);
+  var CircleCheck = createLucideIcon("circle-check", __iconNode4);
 
   // node_modules/lucide-react/dist/esm/icons/cloud.js
-  var __iconNode3 = [
+  var __iconNode5 = [
     ["path", { d: "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z", key: "p7xjir" }]
   ];
-  var Cloud = createLucideIcon("cloud", __iconNode3);
+  var Cloud = createLucideIcon("cloud", __iconNode5);
+
+  // node_modules/lucide-react/dist/esm/icons/columns-3.js
+  var __iconNode6 = [
+    ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", key: "afitv7" }],
+    ["path", { d: "M9 3v18", key: "fh3hqa" }],
+    ["path", { d: "M15 3v18", key: "14nvp0" }]
+  ];
+  var Columns3 = createLucideIcon("columns-3", __iconNode6);
 
   // node_modules/lucide-react/dist/esm/icons/funnel.js
-  var __iconNode4 = [
+  var __iconNode7 = [
     [
       "path",
       {
@@ -985,27 +1077,37 @@
       }
     ]
   ];
-  var Funnel = createLucideIcon("funnel", __iconNode4);
+  var Funnel = createLucideIcon("funnel", __iconNode7);
 
   // node_modules/lucide-react/dist/esm/icons/layout-grid.js
-  var __iconNode5 = [
+  var __iconNode8 = [
     ["rect", { width: "7", height: "7", x: "3", y: "3", rx: "1", key: "1g98yp" }],
     ["rect", { width: "7", height: "7", x: "14", y: "3", rx: "1", key: "6d4xhi" }],
     ["rect", { width: "7", height: "7", x: "14", y: "14", rx: "1", key: "nxv5o0" }],
     ["rect", { width: "7", height: "7", x: "3", y: "14", rx: "1", key: "1bb6yr" }]
   ];
-  var LayoutGrid = createLucideIcon("layout-grid", __iconNode5);
+  var LayoutGrid = createLucideIcon("layout-grid", __iconNode8);
+
+  // node_modules/lucide-react/dist/esm/icons/list-tree.js
+  var __iconNode9 = [
+    ["path", { d: "M21 12h-8", key: "1bmf0i" }],
+    ["path", { d: "M21 6H8", key: "1pqkrb" }],
+    ["path", { d: "M21 18h-8", key: "1tm79t" }],
+    ["path", { d: "M3 6v4c0 1.1.9 2 2 2h3", key: "1ywdgy" }],
+    ["path", { d: "M3 10v6c0 1.1.9 2 2 2h3", key: "2wc746" }]
+  ];
+  var ListTree = createLucideIcon("list-tree", __iconNode9);
 
   // node_modules/lucide-react/dist/esm/icons/message-square-warning.js
-  var __iconNode6 = [
+  var __iconNode10 = [
     ["path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z", key: "1lielz" }],
     ["path", { d: "M12 7v2", key: "stiyo7" }],
     ["path", { d: "M12 13h.01", key: "y0uutt" }]
   ];
-  var MessageSquareWarning = createLucideIcon("message-square-warning", __iconNode6);
+  var MessageSquareWarning = createLucideIcon("message-square-warning", __iconNode10);
 
   // node_modules/lucide-react/dist/esm/icons/pencil.js
-  var __iconNode7 = [
+  var __iconNode11 = [
     [
       "path",
       {
@@ -1015,26 +1117,26 @@
     ],
     ["path", { d: "m15 5 4 4", key: "1mk7zo" }]
   ];
-  var Pencil = createLucideIcon("pencil", __iconNode7);
+  var Pencil = createLucideIcon("pencil", __iconNode11);
 
   // node_modules/lucide-react/dist/esm/icons/plus.js
-  var __iconNode8 = [
+  var __iconNode12 = [
     ["path", { d: "M5 12h14", key: "1ays0h" }],
     ["path", { d: "M12 5v14", key: "s699le" }]
   ];
-  var Plus = createLucideIcon("plus", __iconNode8);
+  var Plus = createLucideIcon("plus", __iconNode12);
 
   // node_modules/lucide-react/dist/esm/icons/refresh-cw.js
-  var __iconNode9 = [
+  var __iconNode13 = [
     ["path", { d: "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8", key: "v9h5vc" }],
     ["path", { d: "M21 3v5h-5", key: "1q7to0" }],
     ["path", { d: "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16", key: "3uifl3" }],
     ["path", { d: "M8 16H3v5", key: "1cv678" }]
   ];
-  var RefreshCw = createLucideIcon("refresh-cw", __iconNode9);
+  var RefreshCw = createLucideIcon("refresh-cw", __iconNode13);
 
   // node_modules/lucide-react/dist/esm/icons/sparkles.js
-  var __iconNode10 = [
+  var __iconNode14 = [
     [
       "path",
       {
@@ -1047,35 +1149,47 @@
     ["path", { d: "M4 17v2", key: "vumght" }],
     ["path", { d: "M5 18H3", key: "zchphs" }]
   ];
-  var Sparkles = createLucideIcon("sparkles", __iconNode10);
+  var Sparkles = createLucideIcon("sparkles", __iconNode14);
 
   // node_modules/lucide-react/dist/esm/icons/square-chart-gantt.js
-  var __iconNode11 = [
+  var __iconNode15 = [
     ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", key: "afitv7" }],
     ["path", { d: "M9 8h7", key: "kbo1nt" }],
     ["path", { d: "M8 12h6", key: "ikassy" }],
     ["path", { d: "M11 16h5", key: "oq65wt" }]
   ];
-  var SquareChartGantt = createLucideIcon("square-chart-gantt", __iconNode11);
+  var SquareChartGantt = createLucideIcon("square-chart-gantt", __iconNode15);
+
+  // node_modules/lucide-react/dist/esm/icons/table-2.js
+  var __iconNode16 = [
+    [
+      "path",
+      {
+        d: "M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18",
+        key: "gugj83"
+      }
+    ]
+  ];
+  var Table2 = createLucideIcon("table-2", __iconNode16);
 
   // node_modules/lucide-react/dist/esm/icons/trash-2.js
-  var __iconNode12 = [
+  var __iconNode17 = [
     ["path", { d: "M3 6h18", key: "d0wm0j" }],
     ["path", { d: "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6", key: "4alrt4" }],
     ["path", { d: "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2", key: "v07s0e" }],
     ["line", { x1: "10", x2: "10", y1: "11", y2: "17", key: "1uufr5" }],
     ["line", { x1: "14", x2: "14", y1: "11", y2: "17", key: "xtxkd" }]
   ];
-  var Trash2 = createLucideIcon("trash-2", __iconNode12);
+  var Trash2 = createLucideIcon("trash-2", __iconNode17);
 
   // node_modules/lucide-react/dist/esm/icons/users.js
-  var __iconNode13 = [
+  var __iconNode18 = [
     ["path", { d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", key: "1yyitq" }],
     ["path", { d: "M16 3.128a4 4 0 0 1 0 7.744", key: "16gr8j" }],
     ["path", { d: "M22 21v-2a4 4 0 0 0-3-3.87", key: "kshegd" }],
     ["circle", { cx: "9", cy: "7", r: "4", key: "nufk8" }]
   ];
-  var Users = createLucideIcon("users", __iconNode13);
+  var Users = createLucideIcon("users", __iconNode18);
 
   // <stdin>
   var DESIGN_STAGES = {
@@ -1084,6 +1198,42 @@
     \u8ACB\u7167: ["\u5EFA\u7167\u524D\u5BE9\u67E5", "\u62C6\u9664\u57F7\u7167", "\u5EFA\u9020\u57F7\u7167", "\u8B8A\u66F4\u8A2D\u8A08"],
     \u65BD\u5DE5: ["\u65BD\u5DE5\u5716\u8207\u958B\u5DE5", "\u7AE3\u5DE5\u4F7F\u7167"]
   };
+  var INITIAL_STAGE_STRUCTURE = [
+    {
+      stage: "\u8A55\u4F30",
+      majors: [
+        { id: "m_1", name: "\u57FA\u5730\u5206\u6790", subItems: ["\u57FA\u5730\u73FE\u6CC1\uFF0F\u6CD5\u898F\u5206\u6790", "\u5206\u5340\u8B49\u660E", "\u6E2C\u91CF\u767C\u5305", "\u947D\u63A2\u767C\u5305\uFF08\u62C6\u7167\u5F8C\uFF09"] },
+        { id: "m_2", name: "\u8A55\u4F30\u8207\u8CFC\u5730", subItems: ["\u5831\u916C\u7387\u8A55\u4F30\uFF0F\u8CFC\u5730"] },
+        { id: "m_3", name: "\u571F\u5730\u8655\u7406", subItems: ["\u571F\u5730\u5206\u5272\uFF0F\u5408\u4F75", "\u6240\u6709\u6B0A\u4EBA\u8F49\u79FB\uFF08\u571F\u5730\u8CB7\u8CE3\u5408\u7D04\uFF09", "\u904E\u6236\uFF08\u5831\u7A05\u3001\u5730\u653F\u904E\u6236\uFF09"] }
+      ]
+    },
+    {
+      stage: "\u898F\u5283\u8A2D\u8A08",
+      majors: [
+        { id: "m_4", name: "\u7522\u54C1\u5B9A\u4F4D", subItems: ["\u71DF\u904B\u9700\u6C42\u8868", "\u5EFA\u6750\u8A2D\u5099\u8868", "\u5EFA\u8A2D\u516C\u7248\uFF08\u6750\u8CEA\u7248\uFF0F\u8A2D\u8A08\u98A8\u683C\uFF09"] },
+        { id: "m_5", name: "\u8349\u6848\u8A2D\u8A08", subItems: ["\u5E73\u9762\u8349\u6848\u5B9A\u6848\uFF0F\u5EFA\u7BC9\u5E2B\u63D0\u4F9B\u5EFA\u7BC9\u76F8\u95DC\u5716\u8AAA", "\u7533\u8ACB\u5BB9\u7A4D\u9805\u76EE\u78BA\u8A8D"] },
+        { id: "m_6", name: "\u7ACB\u9762\u9020\u5F62", subItems: ["\u7ACB\u9762\u6750\u8CEA\u8A2D\u8A08\u5B9A\u6848"] },
+        { id: "m_7", name: "\u5C08\u696D\u6574\u5408\uFF0F\u8A2D\u8A08\u5B9A\u6848", subItems: ["\u6A5F\u96FB\u6AA2\u8A0E\u3001\u5F31\u96FB\u9700\u6C42", "\u666F\u89C0\u4FEE\u6B63\u3001\u9AD8\u7A0B", "\u5BA4\u5167\u8A2D\u8A08", "\u6A19\u6E96\u8A2D\u8A08\u5716"] },
+        { id: "m_8", name: "\u5EFA\u8A2D\u6AA2\u6838", subItems: ["\u9762\u7A4D\u8868", "\u6CD5\u898F\u6AA2\u8A0E"] }
+      ]
+    },
+    {
+      stage: "\u8ACB\u7167",
+      majors: [
+        { id: "m_9", name: "\u5EFA\u7167\u524D\u5BE9\u67E5", subItems: ["\u5371\u8001\u6E96\u5099", "\u5371\u8001\u639B\u4EF6", "\u90FD\u5BE9\uFF0F\u958B\u653E\u7A7A\u9593\uFF0F\u90FD\u66F4\uFF0F\u74B0\u8A55", "\u6C59\u6C34\u4E00\u968E\u3001\u53F0\u96FB\u914D\u96FB\u5BA4\u9001\u5BE9", "\u6C34\u4FDD"] },
+        { id: "m_10", name: "\u62C6\u9664\u57F7\u7167", subItems: ["\u62C6\u9664\u57F7\u7167\u3001\u62C6\u7167\u767C\u5305", "\u89E3\u5957\u5716"] },
+        { id: "m_11", name: "\u5EFA\u9020\u57F7\u7167", subItems: ["\u5716\u8AAA\u6574\u7406", "\u639B\u4EF6"] },
+        { id: "m_12", name: "\u8B8A\u66F4\u8A2D\u8A08", subItems: ["\u5EFA\u7167\u6838\u6E96\u5F8C\u8B8A\u66F4\u8A2D\u8A08", "\u639B\u4EF6"] }
+      ]
+    },
+    {
+      stage: "\u65BD\u5DE5",
+      majors: [
+        { id: "m_13", name: "\u65BD\u5DE5\u5716\u8207\u958B\u5DE5", subItems: ["\u767C\u5305\u5716", "\u71DF\u696D\u505C\u6B62\u3001\u62C6\u9664", "\u767C\u5305\uFF0D\u885B\u6D74", "\u767C\u5305\uFF0D\u5EDA\u5177", "\u767C\u5305\uFF0D\u5BA4\u5167\u5EFA\u6750", "\u767C\u5305\uFF0D\u96FB\u68AF", "\u5EFA\u7167\u958B\u5DE5"] },
+        { id: "m_14", name: "\u7AE3\u5DE5\u4F7F\u7167", subItems: ["\u7AE3\u5DE5\u3001\u4F7F\u7528\u57F7\u7167"] }
+      ]
+    }
+  ];
   var ALL_MAJOR_ITEMS = Object.entries(DESIGN_STAGES).flatMap(
     ([stage, items]) => items.map((item) => ({ stage, item }))
   );
@@ -1137,6 +1287,8 @@
       majorItem: "\u5C08\u696D\u6574\u5408\uFF0F\u8A2D\u8A08\u5B9A\u6848",
       taskType: "\u5BA4\u5167",
       startDate: "2026-08-30",
+      dueDate: "2026-09-29",
+      actualEndDate: "",
       durationDays: 30,
       status: "\u672A\u958B\u59CB",
       remarks: "\u76EE\u524D\u9032\u5EA63F",
@@ -1150,6 +1302,8 @@
       majorItem: "\u65BD\u5DE5\u5716\u8207\u958B\u5DE5",
       taskType: "\u767C\u5305",
       startDate: "2026-10-02",
+      dueDate: "2026-10-20",
+      actualEndDate: "",
       durationDays: 18,
       status: "\u6BD4\u8B70\u50F9\u4E2D",
       remarks: "\u6BD4\u50F9\u5B8C\u6210\uFF0C\u7B49\u5F85\u767C\u5305",
@@ -1163,6 +1317,8 @@
       majorItem: "\u65BD\u5DE5\u5716\u8207\u958B\u5DE5",
       taskType: "\u767C\u5305",
       startDate: "2026-09-22",
+      dueDate: "2026-10-17",
+      actualEndDate: "",
       durationDays: 25,
       status: "\u6BD4\u8B70\u50F9\u4E2D",
       remarks: "10/30 \u5169\u5BB6\u5EE0\u5546\u4FEE\u6B63\u5831\u50F9",
@@ -1176,6 +1332,8 @@
       majorItem: "\u5C08\u696D\u6574\u5408\uFF0F\u8A2D\u8A08\u5B9A\u6848",
       taskType: "\u5BA4\u5167",
       startDate: "2026-10-01",
+      dueDate: "2026-10-15",
+      actualEndDate: "",
       durationDays: 14,
       status: "\u8655\u7406\u4E2D",
       remarks: "\u71C8\u5149\u3001\u7A97\u7C3E\u3001\u5730\u6BEF\u5F0F\u7B97\u4E2D",
@@ -1189,6 +1347,8 @@
       majorItem: "\u65BD\u5DE5\u5716\u8207\u958B\u5DE5",
       taskType: "\u767C\u5305",
       startDate: "2026-10-28",
+      dueDate: "2026-11-17",
+      actualEndDate: "",
       durationDays: 20,
       status: "\u8655\u7406\u4E2D",
       remarks: "11/3\u78BA\u8A8D\u4F7F\u7528\u5609\u5229\u9054\u99AC\u8CFD\u514B\u78C1\u78DA\uFF0C\u5408\u7D04\u88FD\u4F5C\u4E2D",
@@ -1202,6 +1362,8 @@
       majorItem: "\u65BD\u5DE5\u5716\u8207\u958B\u5DE5",
       taskType: "\u767C\u5305",
       startDate: "2026-10-30",
+      dueDate: "2026-11-27",
+      actualEndDate: "",
       durationDays: 28,
       status: "\u6703\u8B70\u8B70\u984C",
       remarks: "12/29(\u4E8C) \u71C8\u5149\u8A2D\u8A08\u63D0\u6848",
@@ -1215,6 +1377,8 @@
       majorItem: "\u65BD\u5DE5\u5716\u8207\u958B\u5DE5",
       taskType: "\u767C\u5305",
       startDate: "2026-10-19",
+      dueDate: "2026-11-09",
+      actualEndDate: "",
       durationDays: 21,
       status: "\u8655\u7406\u4E2D",
       remarks: "2026/10/21\u63D0\u4F9B\u5716\u8AAA",
@@ -1228,6 +1392,8 @@
       majorItem: "\u7ACB\u9762\u9020\u5F62",
       taskType: "\u5EFA\u7BC9",
       startDate: "2026-10-21",
+      dueDate: "2026-11-06",
+      actualEndDate: "",
       durationDays: 16,
       status: "\u6703\u8B70\u8B70\u984C",
       remarks: "\u7B49\u5F85\u6700\u7D42\u6750\u8CEA\u78BA\u8A8D",
@@ -1237,6 +1403,7 @@
   var STORAGE_KEY_PROJECTS = "gantt_app_projects_v2";
   var STORAGE_KEY_TASKS = "gantt_app_tasks_v2";
   var STORAGE_KEY_ASSIGNEES = "gantt_app_assignees_v2";
+  var STORAGE_KEY_STRUCTURE = "gantt_app_structure_v1";
   var INITIAL_ASSIGNEES = ["\u4F0A\u5A77", "ken", "\u738B\u5EFA\u7BC9\u5E2B"];
   function getStatusStyle(status) {
     return STATUS_OPTIONS.find((s) => s.label === status) || STATUS_OPTIONS[0];
@@ -1270,19 +1437,33 @@
         return INITIAL_ASSIGNEES;
       }
     });
+    const [stageStructure, setStageStructure] = (0, import_react3.useState)(() => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY_STRUCTURE);
+        return saved ? JSON.parse(saved) : INITIAL_STAGE_STRUCTURE;
+      } catch (e) {
+        return INITIAL_STAGE_STRUCTURE;
+      }
+    });
+    const [newMajorInputs, setNewMajorInputs] = (0, import_react3.useState)({});
+    const [newSubInputs, setNewSubInputs] = (0, import_react3.useState)({});
     const [activeTab, setActiveTab] = (0, import_react3.useState)("overview");
-    const [syncStatus, setSyncStatus] = (0, import_react3.useState)("synced");
-    const [lastSavedAt, setLastSavedAt] = (0, import_react3.useState)(
-      () => (/* @__PURE__ */ new Date()).toLocaleTimeString("zh-TW", { hour12: false })
-    );
-    const [toastMsg, setToastMsg] = (0, import_react3.useState)("");
-    const [highlightedTaskId, setHighlightedTaskId] = (0, import_react3.useState)(null);
+    const [projectViewMode, setProjectViewMode] = (0, import_react3.useState)("sheet");
     const [filterPhase, setFilterPhase] = (0, import_react3.useState)("all");
     const [filterStage, setFilterStage] = (0, import_react3.useState)("all");
     const [filterMajor, setFilterMajor] = (0, import_react3.useState)("all");
     const [filterType, setFilterType] = (0, import_react3.useState)("all");
     const [filterStatus, setFilterStatus] = (0, import_react3.useState)("all");
     const [filterAssignee, setFilterAssignee] = (0, import_react3.useState)("all");
+    const [highlightedTaskId, setHighlightedTaskId] = (0, import_react3.useState)(null);
+    const [syncStatus, setSyncStatus] = (0, import_react3.useState)("synced");
+    const [lastSavedAt, setLastSavedAt] = (0, import_react3.useState)(
+      () => (/* @__PURE__ */ new Date()).toLocaleTimeString("zh-TW", { hour12: false })
+    );
+    const [toastMsg, setToastMsg] = (0, import_react3.useState)("");
+    const saveTask = (taskId, patch) => {
+      setTasks((prev) => prev.map((t) => t.id === taskId ? __spreadValues(__spreadValues({}, t), patch) : t));
+    };
     const [newTaskName, setNewTaskName] = (0, import_react3.useState)("");
     const [newPhaseId, setNewPhaseId] = (0, import_react3.useState)("p_3");
     const [newDesignStage, setNewDesignStage] = (0, import_react3.useState)("\u898F\u5283\u8A2D\u8A08");
@@ -1303,6 +1484,8 @@
     const [editingProject, setEditingProject] = (0, import_react3.useState)(null);
     const [editProjectName, setEditProjectName] = (0, import_react3.useState)("");
     const [deletingProject, setDeletingProject] = (0, import_react3.useState)(null);
+    const [draggedProjectId, setDraggedProjectId] = (0, import_react3.useState)(null);
+    const [dragOverProjectId, setDragOverProjectId] = (0, import_react3.useState)(null);
     const [zoomMode, setZoomMode] = (0, import_react3.useState)("week");
     const [colWidths, setColWidths] = (0, import_react3.useState)({
       index: 44,
@@ -1329,13 +1512,14 @@
         localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(projects));
         localStorage.setItem(STORAGE_KEY_TASKS, JSON.stringify(tasks));
         localStorage.setItem(STORAGE_KEY_ASSIGNEES, JSON.stringify(assigneeList));
+        localStorage.setItem(STORAGE_KEY_STRUCTURE, JSON.stringify(stageStructure));
         setSyncStatus("synced");
         setLastSavedAt((/* @__PURE__ */ new Date()).toLocaleTimeString("zh-TW", { hour12: false }));
       } catch (err) {
         console.error("Save error:", err);
         setSyncStatus("offline");
       }
-    }, [projects, tasks, assigneeList]);
+    }, [projects, tasks, assigneeList, stageStructure]);
     (0, import_react3.useEffect)(() => {
       const onMouseMove = (e) => {
         if (!resizingRef.current)
@@ -1367,14 +1551,144 @@
     const meetingTasks = (0, import_react3.useMemo)(() => {
       return tasks.filter((t) => t.status === "\u6703\u8B70\u8B70\u984C");
     }, [tasks]);
+    const meetingGroups = (0, import_react3.useMemo)(() => {
+      return projects.map((phase) => ({
+        phase,
+        tasks: meetingTasks.filter((t) => t.phaseId === phase.id)
+      })).filter((g) => g.tasks.length > 0);
+    }, [projects, meetingTasks]);
+    const handleMeetingGroupDrop = (targetProjectId) => {
+      if (!draggedProjectId || draggedProjectId === targetProjectId) {
+        setDraggedProjectId(null);
+        setDragOverProjectId(null);
+        return;
+      }
+      setProjects((prev) => {
+        const next = [...prev];
+        const fromIdx = next.findIndex((p) => p.id === draggedProjectId);
+        const toIdx = next.findIndex((p) => p.id === targetProjectId);
+        if (fromIdx === -1 || toIdx === -1)
+          return prev;
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved);
+        return next;
+      });
+      setDraggedProjectId(null);
+      setDragOverProjectId(null);
+      showToast("\u5DF2\u66F4\u65B0\u6703\u8B70\u8B70\u984C\u7684\u5C08\u6848\u8A0E\u8AD6\u9806\u5E8F");
+    };
     const assignees = (0, import_react3.useMemo)(() => {
       const set = new Set(assigneeList);
       tasks.forEach((t) => t.assignee && set.add(t.assignee));
       return Array.from(set);
     }, [assigneeList, tasks]);
-    const saveTask = (taskId, patch) => {
-      setTasks(
-        (prev) => prev.map((t) => t.id === taskId ? __spreadValues(__spreadValues({}, t), patch) : t)
+    const dynamicDesignStages = (0, import_react3.useMemo)(() => {
+      const map = {};
+      stageStructure.forEach((s) => {
+        map[s.stage] = s.majors.map((m) => m.name);
+      });
+      return map;
+    }, [stageStructure]);
+    const dynamicAllMajors = (0, import_react3.useMemo)(() => {
+      return stageStructure.flatMap((s) => s.majors.map((m) => ({ stage: s.stage, item: m.name })));
+    }, [stageStructure]);
+    const handleAddMajor = (stageName) => {
+      const name = (newMajorInputs[stageName] || "").trim();
+      if (!name)
+        return showToast("\u8ACB\u8F38\u5165\u5927\u9805\u540D\u7A31");
+      setStageStructure(
+        (prev) => prev.map(
+          (s) => s.stage === stageName ? __spreadProps(__spreadValues({}, s), { majors: [...s.majors, { id: `m_${Date.now()}`, name, subItems: [] }] }) : s
+        )
+      );
+      setNewMajorInputs((prev) => __spreadProps(__spreadValues({}, prev), { [stageName]: "" }));
+      showToast(`\u5DF2\u5728\u300C${stageName}\u300D\u65B0\u589E\u5927\u9805\u300C${name}\u300D`);
+    };
+    const handleMoveMajor = (stageName, idx, dir) => {
+      setStageStructure(
+        (prev) => prev.map((s) => {
+          if (s.stage !== stageName)
+            return s;
+          const target = idx + dir;
+          if (target < 0 || target >= s.majors.length)
+            return s;
+          const next = [...s.majors];
+          [next[idx], next[target]] = [next[target], next[idx]];
+          return __spreadProps(__spreadValues({}, s), { majors: next });
+        })
+      );
+    };
+    const handleRenameMajor = (stageName, majorId, nextName) => {
+      setStageStructure(
+        (prev) => prev.map(
+          (s) => s.stage === stageName ? __spreadProps(__spreadValues({}, s), { majors: s.majors.map((m) => m.id === majorId ? __spreadProps(__spreadValues({}, m), { name: nextName }) : m) }) : s
+        )
+      );
+    };
+    const handleDeleteMajor = (stageName, majorId) => {
+      setStageStructure(
+        (prev) => prev.map(
+          (s) => s.stage === stageName ? __spreadProps(__spreadValues({}, s), { majors: s.majors.filter((m) => m.id !== majorId) }) : s
+        )
+      );
+      showToast("\u5DF2\u522A\u9664\u5927\u9805");
+    };
+    const handleAddSubItem = (stageName, majorId) => {
+      const text = (newSubInputs[majorId] || "").trim();
+      if (!text)
+        return showToast("\u8ACB\u8F38\u5165\u7D30\u9805\u5167\u5BB9");
+      setStageStructure(
+        (prev) => prev.map(
+          (s) => s.stage === stageName ? __spreadProps(__spreadValues({}, s), {
+            majors: s.majors.map(
+              (m) => m.id === majorId ? __spreadProps(__spreadValues({}, m), { subItems: [...m.subItems, text] }) : m
+            )
+          }) : s
+        )
+      );
+      setNewSubInputs((prev) => __spreadProps(__spreadValues({}, prev), { [majorId]: "" }));
+      showToast("\u5DF2\u65B0\u589E\u7D30\u9805");
+    };
+    const handleMoveSubItem = (stageName, majorId, subIdx, dir) => {
+      setStageStructure(
+        (prev) => prev.map((s) => {
+          if (s.stage !== stageName)
+            return s;
+          return __spreadProps(__spreadValues({}, s), {
+            majors: s.majors.map((m) => {
+              if (m.id !== majorId)
+                return m;
+              const target = subIdx + dir;
+              if (target < 0 || target >= m.subItems.length)
+                return m;
+              const next = [...m.subItems];
+              [next[subIdx], next[target]] = [next[target], next[subIdx]];
+              return __spreadProps(__spreadValues({}, m), { subItems: next });
+            })
+          });
+        })
+      );
+    };
+    const handleRenameSubItem = (stageName, majorId, subIdx, nextText) => {
+      setStageStructure(
+        (prev) => prev.map(
+          (s) => s.stage === stageName ? __spreadProps(__spreadValues({}, s), {
+            majors: s.majors.map(
+              (m) => m.id === majorId ? __spreadProps(__spreadValues({}, m), { subItems: m.subItems.map((it, i) => i === subIdx ? nextText : it) }) : m
+            )
+          }) : s
+        )
+      );
+    };
+    const handleDeleteSubItem = (stageName, majorId, subIdx) => {
+      setStageStructure(
+        (prev) => prev.map(
+          (s) => s.stage === stageName ? __spreadProps(__spreadValues({}, s), {
+            majors: s.majors.map(
+              (m) => m.id === majorId ? __spreadProps(__spreadValues({}, m), { subItems: m.subItems.filter((_, i) => i !== subIdx) }) : m
+            )
+          }) : s
+        )
       );
     };
     const handleAddAssignee = (e) => {
@@ -1458,7 +1772,7 @@
       setNewPhaseId(newProj.id);
       setNewProjectName("");
       setShowAddProjectModal(false);
-      showToast(`\u5DF2\u65B0\u589E\u5C08\u6848\u300C${newProj.name}\u300D\u4E26\u5EFA\u7ACB\u5C08\u5C6C\u7518\u7279\u5716\u5206\u9801`);
+      showToast(`\u5DF2\u65B0\u589E\u5C08\u6848\u300C${newProj.name}\u300D\u4E26\u5EFA\u7ACB\u7368\u7ACB\u8A66\u7B97\u8868\u8207\u7518\u7279\u5716`);
     };
     const openRenameProjectModal = (proj) => {
       setEditingProject(proj);
@@ -1512,16 +1826,17 @@
       setTasks((prev) => prev.filter((t) => t.id !== taskId));
       showToast("\u5DF2\u522A\u9664\u4EFB\u52D9");
     };
-    const handleAddTask = (e) => {
+    const handleAddTask = (e, overridePhaseId = null) => {
       e.preventDefault();
       if (!newTaskName.trim()) {
         showToast("\u8ACB\u8F38\u5165\u4EFB\u52D9\u5167\u5BB9");
         return;
       }
+      const targetPhaseId = overridePhaseId || newPhaseId;
       const newTask = {
         id: `t_${Date.now()}`,
         name: newTaskName.trim(),
-        phaseId: newPhaseId,
+        phaseId: targetPhaseId,
         designStage: newDesignStage,
         majorItem: newMajorItem,
         taskType: newTaskType,
@@ -1537,30 +1852,31 @@
       setNewTaskName("");
       setNewRemarks("");
       setNewActualEndDate("");
-      showToast("\u5DF2\u65B0\u589E\u5DE5\u4F5C\u4E26\u540C\u6B65\u81F3\u5C0D\u61C9\u5C08\u6848\u7518\u7279\u5716");
+      showToast("\u5DF2\u65B0\u589E\u5DE5\u4F5C\u4E26\u540C\u6B65\u81F3\u5C0D\u61C9\u5C08\u6848\u8A66\u7B97\u8868\u8207\u7518\u7279\u5716");
     };
     const jumpToGantt = (task) => {
       setActiveTab(task.phaseId);
+      setProjectViewMode("gantt");
       setHighlightedTaskId(task.id);
       setTimeout(() => setHighlightedTaskId(null), 2500);
     };
-    const isGanttTab = activeTab !== "overview" && activeTab !== "meeting";
+    const isProjectTab = activeTab !== "overview" && activeTab !== "meeting" && activeTab !== "structure";
     const currentProject = projects.find((p) => p.id === activeTab);
-    const ganttTasks = (0, import_react3.useMemo)(() => {
-      return isGanttTab ? tasks.filter((t) => t.phaseId === activeTab) : [];
-    }, [isGanttTab, tasks, activeTab]);
+    const projectTasks = (0, import_react3.useMemo)(() => {
+      return isProjectTab ? tasks.filter((t) => t.phaseId === activeTab) : [];
+    }, [isProjectTab, tasks, activeTab]);
     const dayWidth = zoomMode === "day" ? 32 : zoomMode === "week" ? 14 : 6;
     const timelineRange = (0, import_react3.useMemo)(() => {
-      if (ganttTasks.length === 0) {
+      if (projectTasks.length === 0) {
         const start = /* @__PURE__ */ new Date("2026-09-01");
         return { start, totalDays: 90 };
       }
-      const dates = ganttTasks.map((t) => new Date(t.startDate || "2026-10-01").getTime());
+      const dates = projectTasks.map((t) => new Date(t.startDate || "2026-10-01").getTime());
       const minDate = new Date(Math.min(...dates) - 7 * 864e5);
       const maxDate = new Date(Math.max(...dates) + 45 * 864e5);
       const totalDays = Math.max(45, Math.ceil((maxDate - minDate) / 864e5));
       return { start: minDate, totalDays };
-    }, [ganttTasks]);
+    }, [projectTasks]);
     const getProjectName = (phaseId) => {
       var _a;
       return ((_a = projects.find((p) => p.id === phaseId)) == null ? void 0 : _a.name) || "\u672A\u5206\u985E";
@@ -1571,6 +1887,7 @@
         localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(projects));
         localStorage.setItem(STORAGE_KEY_TASKS, JSON.stringify(tasks));
         localStorage.setItem(STORAGE_KEY_ASSIGNEES, JSON.stringify(assigneeList));
+        localStorage.setItem(STORAGE_KEY_STRUCTURE, JSON.stringify(stageStructure));
         setSyncStatus("synced");
         const now = (/* @__PURE__ */ new Date()).toLocaleTimeString("zh-TW", { hour12: false });
         setLastSavedAt(now);
@@ -1580,12 +1897,165 @@
         showToast("\u5132\u5B58\u5931\u6557\uFF0C\u8ACB\u78BA\u8A8D\u700F\u89BD\u5668\u8A2D\u5B9A");
       }
     };
+    const renderSpreadsheetTable = (rows, { showProjectCol = true } = {}) => {
+      const columns = [
+        { key: "index", label: "#" },
+        { key: "name", label: "\u4EFB\u52D9\u5167\u5BB9" },
+        ...showProjectCol ? [{ key: "project", label: "\u5C08\u6848" }] : [],
+        { key: "stage", label: "\u968E\u6BB5" },
+        { key: "major", label: "\u5927\u9805" },
+        { key: "startDate", label: "\u7ACB\u6848\u65E5\u671F" },
+        { key: "dueDate", label: "\u7D50\u6848\u65E5\u671F" },
+        { key: "actualEndDate", label: "\u5BE6\u969B\u7D50\u6848\u65E5\u671F" },
+        { key: "status", label: "\u72C0\u614B" },
+        { key: "remarks", label: "\u8FA6\u6CC1" },
+        { key: "assignee", label: "\u7D93\u624B\u4EBA" },
+        { key: "actions", label: "\u64CD\u4F5C" }
+      ];
+      return /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto" }, /* @__PURE__ */ import_react3.default.createElement("table", { className: "w-full table-fixed border-collapse text-xs" }, /* @__PURE__ */ import_react3.default.createElement("thead", null, /* @__PURE__ */ import_react3.default.createElement("tr", { className: "bg-slate-100 border-b border-slate-200 text-slate-700 font-bold" }, columns.map((col) => /* @__PURE__ */ import_react3.default.createElement(
+        "th",
+        {
+          key: col.key,
+          style: { width: colWidths[col.key] },
+          className: "relative px-2.5 py-2.5 text-left border-r border-slate-200 last:border-r-0 select-none"
+        },
+        col.label,
+        /* @__PURE__ */ import_react3.default.createElement(
+          "div",
+          {
+            onMouseDown: (e) => startResize(col.key, e),
+            className: "absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[#1E3F35]/40"
+          }
+        )
+      )))), /* @__PURE__ */ import_react3.default.createElement("tbody", null, rows.map((task, idx) => {
+        const stStyle = getStatusStyle(task.status);
+        return /* @__PURE__ */ import_react3.default.createElement("tr", { key: task.id, className: "border-b border-slate-100 hover:bg-slate-50/80 transition" }, /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-2.5 py-1.5 text-slate-400 border-r border-slate-100 text-center" }, idx + 1), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          "input",
+          {
+            type: "text",
+            value: task.name,
+            onChange: (e) => saveTask(task.id, { name: e.target.value }),
+            className: "w-full px-1.5 py-1 rounded bg-transparent hover:bg-white focus:bg-white focus:ring-1 focus:ring-[#1E3F35] outline-none"
+          }
+        )), showProjectCol && /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          "select",
+          {
+            value: task.phaseId,
+            onChange: (e) => saveTask(task.id, { phaseId: e.target.value }),
+            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none"
+          },
+          projects.map((p) => /* @__PURE__ */ import_react3.default.createElement("option", { key: p.id, value: p.id }, p.name))
+        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          "select",
+          {
+            value: task.designStage,
+            onChange: (e) => {
+              const nextStage = e.target.value;
+              saveTask(task.id, {
+                designStage: nextStage,
+                majorItem: DESIGN_STAGES[nextStage][0]
+              });
+            },
+            className: `w-full px-2 py-0.5 rounded-full border text-[11px] font-semibold outline-none ${STAGE_BADGE_MAP[task.designStage] || STAGE_BADGE_MAP["\u898F\u5283\u8A2D\u8A08"]}`
+          },
+          Object.keys(DESIGN_STAGES).map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
+        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          "select",
+          {
+            value: task.majorItem,
+            onChange: (e) => saveTask(task.id, {
+              majorItem: e.target.value,
+              designStage: getStageFromMajor(e.target.value)
+            }),
+            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
+          },
+          dynamicAllMajors.map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
+        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          "input",
+          {
+            type: "date",
+            value: task.startDate,
+            onChange: (e) => saveTask(task.id, { startDate: e.target.value }),
+            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
+          }
+        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          "input",
+          {
+            type: "date",
+            value: task.dueDate || "",
+            onChange: (e) => {
+              const nextDue = e.target.value;
+              const nextDuration = task.startDate && nextDue ? Math.max(1, Math.ceil((new Date(nextDue) - new Date(task.startDate)) / 864e5)) : task.durationDays || 14;
+              saveTask(task.id, { dueDate: nextDue, durationDays: nextDuration });
+            },
+            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
+          }
+        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          "input",
+          {
+            type: "date",
+            value: task.actualEndDate || "",
+            onChange: (e) => saveTask(task.id, { actualEndDate: e.target.value }),
+            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
+          }
+        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          "select",
+          {
+            value: task.status,
+            onChange: (e) => saveTask(task.id, { status: e.target.value }),
+            className: `w-full px-2 py-0.5 rounded-full border text-[11px] font-semibold outline-none ${stStyle.bg} ${stStyle.text} ${stStyle.border}`
+          },
+          STATUS_OPTIONS.map((s) => /* @__PURE__ */ import_react3.default.createElement("option", { key: s.label, value: s.label }, s.label))
+        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          "input",
+          {
+            type: "text",
+            value: task.remarks || "",
+            onChange: (e) => saveTask(task.id, { remarks: e.target.value }),
+            placeholder: "\u8F38\u5165\u6700\u65B0\u8FA6\u6CC1...",
+            className: "w-full px-1.5 py-1 rounded bg-transparent hover:bg-white focus:bg-white focus:ring-1 focus:ring-[#1E3F35] outline-none"
+          }
+        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          "select",
+          {
+            value: task.assignee,
+            onChange: (e) => saveTask(task.id, { assignee: e.target.value }),
+            className: "w-full px-2 py-0.5 rounded-full bg-lime-100 text-lime-900 border border-lime-200 text-[11px] font-semibold outline-none"
+          },
+          assignees.map((a) => /* @__PURE__ */ import_react3.default.createElement("option", { key: a, value: a }, a))
+        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-2 py-1" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-center gap-1" }, /* @__PURE__ */ import_react3.default.createElement(
+          "button",
+          {
+            onClick: () => jumpToGantt(task),
+            className: "p-1 text-slate-500 hover:text-[#1E3F35] hover:bg-emerald-50 rounded",
+            title: "\u8DF3\u8F49\u81F3\u5C08\u6848\u7518\u7279\u5716"
+          },
+          /* @__PURE__ */ import_react3.default.createElement(SquareChartGantt, { className: "w-3.5 h-3.5" })
+        ), /* @__PURE__ */ import_react3.default.createElement(
+          "button",
+          {
+            onClick: () => deleteTask(task.id),
+            className: "p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded",
+            title: "\u522A\u9664\u4EFB\u52D9"
+          },
+          /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-3.5 h-3.5" })
+        ))));
+      }))));
+    };
     return /* @__PURE__ */ import_react3.default.createElement("div", { className: "min-h-screen bg-slate-50 text-slate-800 flex flex-col" }, /* @__PURE__ */ import_react3.default.createElement("header", { className: "bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-3 sticky top-0 z-30 shadow-sm" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-3 min-w-0" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-9 h-9 rounded-xl bg-[#1E3F35] text-white flex items-center justify-center shrink-0 shadow-sm" }, /* @__PURE__ */ import_react3.default.createElement(Building2, { className: "w-5 h-5" })), /* @__PURE__ */ import_react3.default.createElement("div", { className: "min-w-0" }, /* @__PURE__ */ import_react3.default.createElement("h1", { className: "text-sm font-bold text-slate-900 truncate" }, "\u5C08\u6848\u5DE5\u4F5C\u6642\u7A0B\u8207\u7E3D\u89BD\u63A7\u7BA1\u7CFB\u7D71"), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1.5 text-[11px] text-slate-500" }, /* @__PURE__ */ import_react3.default.createElement(
       "span",
       {
         className: `w-2 h-2 rounded-full ${syncStatus === "synced" ? "bg-emerald-500" : syncStatus === "saving" ? "bg-amber-400 animate-pulse" : "bg-rose-500"}`
       }
     ), /* @__PURE__ */ import_react3.default.createElement("span", null, syncStatus === "synced" ? "\u5373\u6642\u540C\u6B65\u4E2D" : syncStatus === "saving" ? "\u5132\u5B58\u4E2D..." : "\u96E2\u7DDA\u72C0\u614B", " \u2022 \u5171", " ", tasks.length, " \u9805\u4EFB\u52D9 \u2022 \u5DF2\u65BC ", lastSavedAt, " \u5132\u5B58")))), /* @__PURE__ */ import_react3.default.createElement("div", { className: "hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl overflow-x-auto max-w-[55vw]" }, /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        onClick: () => setActiveTab("structure"),
+        className: `flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition shrink-0 ${activeTab === "structure" ? "bg-[#1E3F35] text-white shadow-sm" : "text-slate-600 hover:text-[#1E3F35]"}`
+      },
+      /* @__PURE__ */ import_react3.default.createElement(ListTree, { className: "w-3.5 h-3.5" }),
+      "\u5927\u9805\u7D30\u9805\u63A7\u7BA1"
+    ), /* @__PURE__ */ import_react3.default.createElement(
       "button",
       {
         onClick: () => setActiveTab("overview"),
@@ -1609,7 +2079,7 @@
         onClick: () => setActiveTab(g.phase.id),
         className: `flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition shrink-0 ${activeTab === g.phase.id ? "bg-[#1E3F35] text-white shadow-sm" : "text-slate-600 hover:text-[#1E3F35]"}`
       },
-      /* @__PURE__ */ import_react3.default.createElement(SquareChartGantt, { className: "w-3.5 h-3.5" }),
+      /* @__PURE__ */ import_react3.default.createElement(Table2, { className: "w-3.5 h-3.5" }),
       g.phase.name
     )), /* @__PURE__ */ import_react3.default.createElement(
       "button",
@@ -1629,6 +2099,13 @@
       syncStatus === "saving" ? /* @__PURE__ */ import_react3.default.createElement(RefreshCw, { className: "w-3.5 h-3.5 animate-spin" }) : /* @__PURE__ */ import_react3.default.createElement(Cloud, { className: "w-3.5 h-3.5" }),
       "\u7ACB\u5373\u540C\u6B65"
     ))), /* @__PURE__ */ import_react3.default.createElement("div", { className: "md:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-1.5 overflow-x-auto" }, /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        onClick: () => setActiveTab("structure"),
+        className: `px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 ${activeTab === "structure" ? "bg-[#1E3F35] text-white" : "bg-slate-100 text-slate-600"}`
+      },
+      "\u5927\u9805\u7D30\u9805\u63A7\u7BA1"
+    ), /* @__PURE__ */ import_react3.default.createElement(
       "button",
       {
         onClick: () => setActiveTab("overview"),
@@ -1660,13 +2137,141 @@
       },
       /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" }),
       "\u65B0\u589E\u5C08\u6848"
-    )), /* @__PURE__ */ import_react3.default.createElement("main", { className: "flex-1 p-4 space-y-4 max-w-[1600px] w-full mx-auto" }, activeTab === "overview" && /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement(
+    )), /* @__PURE__ */ import_react3.default.createElement("main", { className: "flex-1 p-4 space-y-4 max-w-[1600px] w-full mx-auto" }, activeTab === "structure" && /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2 text-sm font-bold text-[#1E3F35]" }, /* @__PURE__ */ import_react3.default.createElement(ListTree, { className: "w-4 h-4" }), "\u5EFA\u7BC9\u8A2D\u8A08\u6D41\u7A0B \u2014 \u5927\u9805 / \u7D30\u9805\u63A7\u7BA1\u8868"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs text-slate-500" }, "\u53EF\u65BC\u5404\u5927\u9805\u5F8C\u65B0\u589E\u7D30\u9805\uFF0C\u4E26\u4F7F\u7528\u4E0A\u4E0B\u7BAD\u982D\u8ABF\u6574\u5927\u9805\u8207\u7D30\u9805\u4F4D\u7F6E\u9806\u5E8F\uFF08\u5373\u6642\u540C\u6B65\u81F3\u7E3D\u89BD\u4E0B\u62C9\u9078\u55AE\uFF09")), stageStructure.map((stageObj) => /* @__PURE__ */ import_react3.default.createElement("div", { key: stageObj.stage, className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "px-4 py-2.5 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement(
+      "span",
+      {
+        className: `px-2.5 py-0.5 rounded-full border text-xs font-bold ${STAGE_BADGE_MAP[stageObj.stage] || "bg-slate-100 text-slate-700 border-slate-200"}`
+      },
+      stageObj.stage
+    ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs text-slate-500 font-medium" }, "\u5171 ", stageObj.majors.length, " \u500B\u5927\u9805")), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1.5" }, /* @__PURE__ */ import_react3.default.createElement(
+      "input",
+      {
+        type: "text",
+        value: newMajorInputs[stageObj.stage] || "",
+        onChange: (e) => setNewMajorInputs((prev) => __spreadProps(__spreadValues({}, prev), { [stageObj.stage]: e.target.value })),
+        onKeyDown: (e) => e.key === "Enter" && handleAddMajor(stageObj.stage),
+        placeholder: `\u5728\u300C${stageObj.stage}\u300D\u65B0\u589E\u5927\u9805...`,
+        className: "px-2.5 py-1 text-xs border border-slate-300 rounded-lg bg-white outline-none focus:border-[#1E3F35]"
+      }
+    ), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => handleAddMajor(stageObj.stage),
+        className: "px-2.5 py-1 bg-[#1E3F35] hover:bg-[#163028] text-white text-xs font-semibold rounded-lg flex items-center gap-1"
+      },
+      /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" }),
+      "\u65B0\u589E\u5927\u9805"
+    ))), /* @__PURE__ */ import_react3.default.createElement("div", { className: "divide-y divide-slate-200" }, stageObj.majors.map((major, mIdx) => /* @__PURE__ */ import_react3.default.createElement("div", { key: major.id, className: "p-3.5 flex flex-col lg:flex-row gap-3" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "lg:w-72 shrink-0 flex items-center gap-1.5 self-start bg-slate-50 border border-slate-200 rounded-xl p-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex flex-col" }, /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => handleMoveMajor(stageObj.stage, mIdx, -1),
+        disabled: mIdx === 0,
+        className: "p-0.5 text-slate-400 hover:text-[#1E3F35] disabled:opacity-30",
+        title: "\u5927\u9805\u4E0A\u79FB"
+      },
+      /* @__PURE__ */ import_react3.default.createElement(ArrowUp, { className: "w-3.5 h-3.5" })
+    ), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => handleMoveMajor(stageObj.stage, mIdx, 1),
+        disabled: mIdx === stageObj.majors.length - 1,
+        className: "p-0.5 text-slate-400 hover:text-[#1E3F35] disabled:opacity-30",
+        title: "\u5927\u9805\u4E0B\u79FB"
+      },
+      /* @__PURE__ */ import_react3.default.createElement(ArrowDown, { className: "w-3.5 h-3.5" })
+    )), /* @__PURE__ */ import_react3.default.createElement(
+      "input",
+      {
+        type: "text",
+        value: major.name,
+        onChange: (e) => handleRenameMajor(stageObj.stage, major.id, e.target.value),
+        className: "flex-1 min-w-0 px-2 py-1 text-xs font-bold text-slate-800 bg-white border border-slate-200 rounded-lg focus:border-[#1E3F35] outline-none"
+      }
+    ), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => handleDeleteMajor(stageObj.stage, major.id),
+        className: "p-1 text-slate-400 hover:text-rose-600 rounded",
+        title: "\u522A\u9664\u5927\u9805"
+      },
+      /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-3.5 h-3.5" })
+    )), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex-1 space-y-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-1.5" }, major.subItems.map((sub, sIdx) => /* @__PURE__ */ import_react3.default.createElement(
+      "div",
+      {
+        key: sIdx,
+        className: "flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2 py-1"
+      },
+      /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-[10px] text-slate-400 w-5 text-center" }, sIdx + 1),
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center" }, /* @__PURE__ */ import_react3.default.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: () => handleMoveSubItem(stageObj.stage, major.id, sIdx, -1),
+          disabled: sIdx === 0,
+          className: "p-0.5 text-slate-400 hover:text-[#1E3F35] disabled:opacity-30",
+          title: "\u7D30\u9805\u4E0A\u79FB"
+        },
+        /* @__PURE__ */ import_react3.default.createElement(ArrowUp, { className: "w-3 h-3" })
+      ), /* @__PURE__ */ import_react3.default.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: () => handleMoveSubItem(stageObj.stage, major.id, sIdx, 1),
+          disabled: sIdx === major.subItems.length - 1,
+          className: "p-0.5 text-slate-400 hover:text-[#1E3F35] disabled:opacity-30",
+          title: "\u7D30\u9805\u4E0B\u79FB"
+        },
+        /* @__PURE__ */ import_react3.default.createElement(ArrowDown, { className: "w-3 h-3" })
+      )),
+      /* @__PURE__ */ import_react3.default.createElement(
+        "input",
+        {
+          type: "text",
+          value: sub,
+          onChange: (e) => handleRenameSubItem(stageObj.stage, major.id, sIdx, e.target.value),
+          className: "flex-1 min-w-0 px-2 py-0.5 text-xs text-slate-700 bg-transparent hover:bg-slate-50 focus:bg-white rounded outline-none"
+        }
+      ),
+      /* @__PURE__ */ import_react3.default.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: () => handleDeleteSubItem(stageObj.stage, major.id, sIdx),
+          className: "p-1 text-slate-400 hover:text-rose-600 rounded",
+          title: "\u522A\u9664\u7D30\u9805"
+        },
+        /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-3 h-3" })
+      )
+    ))), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1.5 pt-1" }, /* @__PURE__ */ import_react3.default.createElement(
+      "input",
+      {
+        type: "text",
+        value: newSubInputs[major.id] || "",
+        onChange: (e) => setNewSubInputs((prev) => __spreadProps(__spreadValues({}, prev), { [major.id]: e.target.value })),
+        onKeyDown: (e) => e.key === "Enter" && handleAddSubItem(stageObj.stage, major.id),
+        placeholder: `\u5728\u300C${major.name}\u300D\u5F8C\u65B0\u589E\u7D30\u9805...`,
+        className: "flex-1 max-w-sm px-2.5 py-1 text-xs border border-dashed border-slate-300 rounded-lg focus:border-[#1E3F35] outline-none"
+      }
+    ), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => handleAddSubItem(stageObj.stage, major.id),
+        className: "px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-[#1E3F35] border border-[#1E3F35]/20 text-xs font-semibold rounded-lg flex items-center gap-1"
+      },
+      /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3 h-3" }),
+      "\u65B0\u589E\u7D30\u9805"
+    ))))))))), activeTab === "overview" && /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement(
       "form",
       {
-        onSubmit: handleAddTask,
+        onSubmit: (e) => handleAddTask(e),
         className: "bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3"
       },
-      /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-xs font-bold text-[#1E3F35] flex items-center gap-1.5" }, /* @__PURE__ */ import_react3.default.createElement(Sparkles, { className: "w-4 h-4" }), "\u5FEB\u901F\u65B0\u589E\u5DE5\u4F5C\uFF08\u9001\u51FA\u5F8C\u5373\u6642\u540C\u6B65\u81F3\u5C0D\u61C9\u5C08\u6848\u7518\u7279\u5716\uFF09"),
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-xs font-bold text-[#1E3F35] flex items-center gap-1.5" }, /* @__PURE__ */ import_react3.default.createElement(Sparkles, { className: "w-4 h-4" }), "\u5FEB\u901F\u65B0\u589E\u5DE5\u4F5C\uFF08\u9001\u51FA\u5F8C\u5373\u6642\u540C\u6B65\u81F3\u5C0D\u61C9\u5C08\u6848\u7368\u7ACB\u8A66\u7B97\u8868\u8207\u7518\u7279\u5716\uFF09"),
       /* @__PURE__ */ import_react3.default.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-10 gap-2.5 items-end" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "lg:col-span-2" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u4EFB\u52D9\u5167\u5BB9 *"), /* @__PURE__ */ import_react3.default.createElement(
         "input",
         {
@@ -1707,7 +2312,7 @@
           },
           className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
         },
-        Object.entries(DESIGN_STAGES).map(([stage, items]) => /* @__PURE__ */ import_react3.default.createElement("optgroup", { key: stage, label: stage }, items.map((item) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))))
+        Object.entries(dynamicDesignStages).map(([stage, items]) => /* @__PURE__ */ import_react3.default.createElement("optgroup", { key: stage, label: stage }, items.map((item) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))))
       )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u985E\u578B"), /* @__PURE__ */ import_react3.default.createElement(
         "select",
         {
@@ -1765,7 +2370,32 @@
         /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" }),
         "\u65B0\u589E"
       ))
-    ), /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex flex-wrap items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs font-semibold text-slate-500 flex items-center gap-1" }, /* @__PURE__ */ import_react3.default.createElement(Funnel, { className: "w-3.5 h-3.5" }), "\u7BE9\u9078\uFF1A"), /* @__PURE__ */ import_react3.default.createElement(
+    ), /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-full flex flex-wrap items-center gap-1.5 pb-2.5 mb-1 border-b border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs font-bold text-[#1E3F35] mr-1" }, "\u5C08\u6848\u5831\u544A\u7BE9\u9078\uFF1A"), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => setFilterPhase("all"),
+        className: `px-3 py-1 rounded-full text-xs font-semibold transition border ${filterPhase === "all" ? "bg-[#1E3F35] text-white border-[#1E3F35] shadow-sm" : "bg-slate-50 text-slate-600 border-slate-200 hover:border-[#1E3F35]/40"}`
+      },
+      "\u5168\u90E8\u5C08\u6848 (",
+      tasks.length,
+      ")"
+    ), phaseGroups.map((g) => /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        key: g.phase.id,
+        type: "button",
+        onClick: () => {
+          setFilterPhase(g.phase.id);
+          setNewPhaseId(g.phase.id);
+        },
+        className: `px-3 py-1 rounded-full text-xs font-semibold transition border ${filterPhase === g.phase.id ? "bg-[#1E3F35] text-white border-[#1E3F35] shadow-sm" : "bg-slate-50 text-slate-600 border-slate-200 hover:border-[#1E3F35]/40"}`
+      },
+      g.phase.name,
+      " (",
+      g.tasks.length,
+      ")"
+    ))), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex flex-wrap items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs font-semibold text-slate-500 flex items-center gap-1" }, /* @__PURE__ */ import_react3.default.createElement(Funnel, { className: "w-3.5 h-3.5" }), "\u7BE9\u9078\uFF1A"), /* @__PURE__ */ import_react3.default.createElement(
       "select",
       {
         value: filterPhase,
@@ -1798,7 +2428,7 @@
         className: "text-xs border border-slate-200 rounded-lg px-2 py-1 bg-slate-50"
       },
       /* @__PURE__ */ import_react3.default.createElement("option", { value: "all" }, "\u6240\u6709\u5927\u9805"),
-      ALL_MAJOR_ITEMS.map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
+      dynamicAllMajors.map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
     ), /* @__PURE__ */ import_react3.default.createElement(
       "select",
       {
@@ -1835,153 +2465,55 @@
       },
       /* @__PURE__ */ import_react3.default.createElement(Users, { className: "w-3.5 h-3.5" }),
       "\u7BA1\u7406\u7D93\u624B\u4EBA"
-    )), /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-xs text-slate-500 font-medium" }, "\u5171\u986F\u793A ", filteredTasks.length, " \u7B46\u5DE5\u4F5C")), /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto" }, /* @__PURE__ */ import_react3.default.createElement("table", { className: "w-full table-fixed border-collapse text-xs" }, /* @__PURE__ */ import_react3.default.createElement("thead", null, /* @__PURE__ */ import_react3.default.createElement("tr", { className: "bg-slate-100 border-b border-slate-200 text-slate-700 font-bold" }, [
-      { key: "index", label: "#" },
-      { key: "name", label: "\u4EFB\u52D9\u5167\u5BB9" },
-      { key: "project", label: "\u5C08\u6848" },
-      { key: "stage", label: "\u968E\u6BB5" },
-      { key: "major", label: "\u5927\u9805" },
-      { key: "startDate", label: "\u7ACB\u6848\u65E5\u671F" },
-      { key: "dueDate", label: "\u7D50\u6848\u65E5\u671F" },
-      { key: "actualEndDate", label: "\u5BE6\u969B\u7D50\u6848\u65E5\u671F" },
-      { key: "status", label: "\u72C0\u614B" },
-      { key: "remarks", label: "\u8FA6\u6CC1" },
-      { key: "assignee", label: "\u7D93\u624B\u4EBA" },
-      { key: "actions", label: "\u64CD\u4F5C" }
-    ].map((col) => /* @__PURE__ */ import_react3.default.createElement(
-      "th",
+    )), /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-xs text-slate-500 font-medium" }, "\u5171\u986F\u793A ", filteredTasks.length, " \u7B46\u5DE5\u4F5C")), renderSpreadsheetTable(filteredTasks, { showProjectCol: true })), activeTab === "meeting" && /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-2 bg-orange-50/70" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2 text-sm font-bold text-orange-900" }, /* @__PURE__ */ import_react3.default.createElement(MessageSquareWarning, { className: "w-4 h-4 text-orange-600" }), "\u6703\u8B70\u8B70\u984C\u5F59\u6574\u8868\uFF08\u540C\u9801\u5206\u6848\u6A19\u793A \u2022 \u53EF\u4E0A\u4E0B\u62D6\u52D5\u5C08\u6848\u5927\u9805\u8ABF\u6574\u8A0E\u8AD6\u9806\u5E8F\uFF09"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs font-semibold text-orange-700" }, "\u5171 ", meetingGroups.length, " \u500B\u5C08\u6848 / ", meetingTasks.length, " \u9805\u5F85\u8B70\u9805\u76EE")), meetingGroups.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-400 shadow-sm" }, "\u76EE\u524D\u6C92\u6709\u72C0\u614B\u70BA\u300C\u6703\u8B70\u8B70\u984C\u300D\u7684\u9805\u76EE\u3002") : /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-3" }, meetingGroups.map((group) => /* @__PURE__ */ import_react3.default.createElement(
+      "div",
       {
-        key: col.key,
-        style: { width: colWidths[col.key] },
-        className: "relative px-2.5 py-2.5 text-left border-r border-slate-200 last:border-r-0 select-none"
+        key: group.phase.id,
+        draggable: true,
+        onDragStart: () => setDraggedProjectId(group.phase.id),
+        onDragOver: (e) => {
+          e.preventDefault();
+          if (dragOverProjectId !== group.phase.id) {
+            setDragOverProjectId(group.phase.id);
+          }
+        },
+        onDragLeave: () => {
+          if (dragOverProjectId === group.phase.id) {
+            setDragOverProjectId(null);
+          }
+        },
+        onDrop: () => handleMeetingGroupDrop(group.phase.id),
+        onDragEnd: () => {
+          setDraggedProjectId(null);
+          setDragOverProjectId(null);
+        },
+        className: `bg-white rounded-2xl border shadow-sm overflow-hidden transition ${dragOverProjectId === group.phase.id ? "border-orange-500 ring-2 ring-orange-200" : "border-slate-200"} ${draggedProjectId === group.phase.id ? "opacity-60" : ""}`
       },
-      col.label,
-      /* @__PURE__ */ import_react3.default.createElement(
-        "div",
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "px-4 py-2.5 bg-slate-100/90 border-b border-slate-200 flex items-center justify-between cursor-grab active:cursor-grabbing select-none" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-slate-400 font-bold tracking-widest text-xs", title: "\u6309\u4F4F\u4E0A\u4E0B\u62D6\u52D5\u8ABF\u6574\u9806\u5E8F" }, "\u22EE\u22EE"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "px-2.5 py-0.5 rounded-full bg-[#1E3F35] text-white text-xs font-bold" }, group.phase.name), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs text-slate-500 font-medium" }, group.tasks.length, " \u9805\u5F85\u8B70")), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-[11px] text-slate-400" }, "\u6309\u4F4F\u6A19\u984C\u5217\u53EF\u4E0A\u4E0B\u62D6\u52D5\u6392\u5E8F")),
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "overflow-x-auto" }, /* @__PURE__ */ import_react3.default.createElement("table", { className: "w-full text-xs border-collapse" }, /* @__PURE__ */ import_react3.default.createElement("thead", null, /* @__PURE__ */ import_react3.default.createElement("tr", { className: "bg-slate-50 border-b border-slate-200 text-slate-600" }, /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u968E\u6BB5 / \u5927\u9805"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u4EFB\u52D9\u5167\u5BB9"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u7ACB\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u7D50\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u5BE6\u969B\u7D50\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u8FA6\u6CC1 / \u6703\u8B70\u6C7A\u8B70"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u72C0\u614B\u8ABF\u6574"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u7D93\u624B\u4EBA"))), /* @__PURE__ */ import_react3.default.createElement("tbody", null, group.tasks.map((task) => /* @__PURE__ */ import_react3.default.createElement("tr", { key: task.id, className: "border-b border-slate-100 last:border-b-0 hover:bg-orange-50/20" }, /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2" }, /* @__PURE__ */ import_react3.default.createElement(
+        "span",
         {
-          onMouseDown: (e) => startResize(col.key, e),
-          className: "absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[#1E3F35]/40"
-        }
-      )
-    )))), /* @__PURE__ */ import_react3.default.createElement("tbody", null, filteredTasks.map((task, idx) => {
-      const stStyle = getStatusStyle(task.status);
-      return /* @__PURE__ */ import_react3.default.createElement("tr", { key: task.id, className: "border-b border-slate-100 hover:bg-slate-50/80 transition" }, /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-2.5 py-1.5 text-slate-400 border-r border-slate-100 text-center" }, idx + 1), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          className: `inline-block px-2 py-0.5 rounded-full border text-[10px] font-semibold mr-1 ${STAGE_BADGE_MAP[task.designStage] || STAGE_BADGE_MAP["\u898F\u5283\u8A2D\u8A08"]}`
+        },
+        task.designStage
+      ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-slate-500" }, task.majorItem)), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 font-medium text-slate-900" }, task.name), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 text-slate-500" }, task.startDate), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 text-slate-500" }, task.dueDate || "-"), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 text-slate-500" }, task.actualEndDate || "-"), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 min-w-[240px]" }, /* @__PURE__ */ import_react3.default.createElement(
         "input",
         {
           type: "text",
-          value: task.name,
-          onChange: (e) => saveTask(task.id, { name: e.target.value }),
-          className: "w-full px-1.5 py-1 rounded bg-transparent hover:bg-white focus:bg-white focus:ring-1 focus:ring-[#1E3F35] outline-none"
+          value: task.remarks,
+          onChange: (e) => saveTask(task.id, { remarks: e.target.value }),
+          className: "w-full px-2 py-1 border border-slate-200 rounded-lg focus:border-[#1E3F35] outline-none"
         }
-      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2" }, /* @__PURE__ */ import_react3.default.createElement(
         "select",
         {
-          value: task.phaseId,
-          onChange: (e) => saveTask(task.id, { phaseId: e.target.value }),
-          className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none"
+          value: task.status,
+          onChange: (e) => saveTask(task.id, { status: e.target.value }),
+          className: "px-2 py-1 rounded-full bg-orange-100 text-orange-800 border border-orange-200 text-[11px] font-semibold"
         },
-        projects.map((p) => /* @__PURE__ */ import_react3.default.createElement("option", { key: p.id, value: p.id }, p.name))
-      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: task.designStage,
-          onChange: (e) => {
-            const nextStage = e.target.value;
-            saveTask(task.id, {
-              designStage: nextStage,
-              majorItem: DESIGN_STAGES[nextStage][0]
-            });
-          },
-          className: `w-full px-2 py-0.5 rounded-full border text-[11px] font-semibold outline-none ${STAGE_BADGE_MAP[task.designStage] || STAGE_BADGE_MAP["\u898F\u5283\u8A2D\u8A08"]}`
-        },
-        Object.keys(DESIGN_STAGES).map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
-      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: task.majorItem,
-          onChange: (e) => saveTask(task.id, {
-            majorItem: e.target.value,
-            designStage: getStageFromMajor(e.target.value)
-          }),
-          className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
-        },
-        ALL_MAJOR_ITEMS.map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
-      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-        "input",
-        {
-          type: "date",
-          value: task.startDate,
-          onChange: (e) => saveTask(task.id, { startDate: e.target.value }),
-          className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
-        }
-      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-        "input",
-        {
-          type: "date",
-          value: task.dueDate || "",
-          onChange: (e) => {
-            const nextDue = e.target.value;
-            const nextDuration = task.startDate && nextDue ? Math.max(1, Math.ceil((new Date(nextDue) - new Date(task.startDate)) / 864e5)) : task.durationDays || 14;
-            saveTask(task.id, { dueDate: nextDue, durationDays: nextDuration });
-          },
-          className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
-        }
-      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-        "input",
-        {
-          type: "date",
-          value: task.actualEndDate || "",
-          onChange: (e) => saveTask(task.id, { actualEndDate: e.target.value }),
-          className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
-        }
-      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: task.assignee,
-          onChange: (e) => saveTask(task.id, { assignee: e.target.value }),
-          className: "w-full px-2 py-0.5 rounded-full bg-lime-100 text-lime-900 border border-lime-200 text-[11px] font-semibold outline-none"
-        },
-        assignees.map((a) => /* @__PURE__ */ import_react3.default.createElement("option", { key: a, value: a }, a))
-      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-2 py-1" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-center gap-1" }, /* @__PURE__ */ import_react3.default.createElement(
-        "button",
-        {
-          onClick: () => jumpToGantt(task),
-          className: "p-1 text-slate-500 hover:text-[#1E3F35] hover:bg-emerald-50 rounded",
-          title: "\u8DF3\u8F49\u81F3\u5C08\u6848\u7518\u7279\u5716"
-        },
-        /* @__PURE__ */ import_react3.default.createElement(SquareChartGantt, { className: "w-3.5 h-3.5" })
-      ), /* @__PURE__ */ import_react3.default.createElement(
-        "button",
-        {
-          onClick: () => deleteTask(task.id),
-          className: "p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded",
-          title: "\u522A\u9664\u4EFB\u52D9"
-        },
-        /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-3.5 h-3.5" })
-      ))));
-    }))))), activeTab === "meeting" && /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "px-4 py-3 border-b border-slate-200 bg-orange-50/70 flex items-center justify-between" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2 text-sm font-bold text-orange-900" }, /* @__PURE__ */ import_react3.default.createElement(MessageSquareWarning, { className: "w-4 h-4 text-orange-600" }), "\u6703\u8B70\u8B70\u984C\u5F59\u6574\u8868\uFF08\u4E0D\u5206\u6848\uFF09"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs font-semibold text-orange-700" }, "\u5171 ", meetingTasks.length, " \u9805\u5F85\u8B70\u9805\u76EE")), meetingTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "p-10 text-center text-sm text-slate-400" }, "\u76EE\u524D\u6C92\u6709\u72C0\u614B\u70BA\u300C\u6703\u8B70\u8B70\u984C\u300D\u7684\u9805\u76EE\u3002") : /* @__PURE__ */ import_react3.default.createElement("div", { className: "overflow-x-auto" }, /* @__PURE__ */ import_react3.default.createElement("table", { className: "w-full text-xs border-collapse" }, /* @__PURE__ */ import_react3.default.createElement("thead", null, /* @__PURE__ */ import_react3.default.createElement("tr", { className: "bg-slate-50 border-b border-slate-200 text-slate-600" }, /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2.5 text-left" }, "\u5C08\u6848"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2.5 text-left" }, "\u968E\u6BB5 / \u5927\u9805"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2.5 text-left" }, "\u4EFB\u52D9\u5167\u5BB9"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2.5 text-left" }, "\u7ACB\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2.5 text-left" }, "\u7D50\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2.5 text-left" }, "\u5BE6\u969B\u7D50\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2.5 text-left" }, "\u8FA6\u6CC1 / \u6703\u8B70\u6C7A\u8B70"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2.5 text-left" }, "\u72C0\u614B\u8ABF\u6574"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2.5 text-left" }, "\u7D93\u624B\u4EBA"))), /* @__PURE__ */ import_react3.default.createElement("tbody", null, meetingTasks.map((task) => /* @__PURE__ */ import_react3.default.createElement("tr", { key: task.id, className: "border-b border-slate-100 hover:bg-orange-50/20" }, /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 font-semibold text-slate-700" }, getProjectName(task.phaseId)), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2" }, /* @__PURE__ */ import_react3.default.createElement(
-      "span",
-      {
-        className: `inline-block px-2 py-0.5 rounded-full border text-[10px] font-semibold mr-1 ${STAGE_BADGE_MAP[task.designStage] || STAGE_BADGE_MAP["\u898F\u5283\u8A2D\u8A08"]}`
-      },
-      task.designStage
-    ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-slate-500" }, task.majorItem)), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 font-medium text-slate-900" }, task.name), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 text-slate-500" }, task.startDate), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 text-slate-500" }, task.dueDate || "-"), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 text-slate-500" }, task.actualEndDate || "-"), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 min-w-[240px]" }, /* @__PURE__ */ import_react3.default.createElement(
-      "input",
-      {
-        type: "text",
-        value: task.remarks,
-        onChange: (e) => saveTask(task.id, { remarks: e.target.value }),
-        className: "w-full px-2 py-1 border border-slate-200 rounded-lg focus:border-[#1E3F35] outline-none"
-      }
-    )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2" }, /* @__PURE__ */ import_react3.default.createElement(
-      "select",
-      {
-        value: task.status,
-        onChange: (e) => saveTask(task.id, { status: e.target.value }),
-        className: "px-2 py-1 rounded-full bg-orange-100 text-orange-800 border border-orange-200 text-[11px] font-semibold"
-      },
-      STATUS_OPTIONS.map((s) => /* @__PURE__ */ import_react3.default.createElement("option", { key: s.label, value: s.label }, s.label))
-    )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 font-medium" }, task.assignee))))))), isGanttTab && currentProject && /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement(SquareChartGantt, { className: "w-4 h-4 text-[#1E3F35]" }), /* @__PURE__ */ import_react3.default.createElement("h2", { className: "text-sm font-bold text-slate-900" }, currentProject.name, " \u2014 \u5C08\u6848\u7368\u7ACB\u7518\u7279\u5716"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs text-slate-500" }, "\uFF08", ganttTasks.length, " \u9805\u4EFB\u52D9\uFF09"), /* @__PURE__ */ import_react3.default.createElement(
+        STATUS_OPTIONS.map((s) => /* @__PURE__ */ import_react3.default.createElement("option", { key: s.label, value: s.label }, s.label))
+      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 font-medium" }, task.assignee))))))
+    )))), isProjectTab && currentProject && /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex flex-wrap items-center gap-2" }, projectViewMode === "sheet" ? /* @__PURE__ */ import_react3.default.createElement(Table2, { className: "w-4 h-4 text-[#1E3F35]" }) : projectViewMode === "gantt" ? /* @__PURE__ */ import_react3.default.createElement(SquareChartGantt, { className: "w-4 h-4 text-[#1E3F35]" }) : /* @__PURE__ */ import_react3.default.createElement(Columns3, { className: "w-4 h-4 text-[#1E3F35]" }), /* @__PURE__ */ import_react3.default.createElement("h2", { className: "text-sm font-bold text-slate-900" }, currentProject.name, " \u2014", " ", projectViewMode === "sheet" ? "\u7368\u7ACB\u5C08\u6848\u8A66\u7B97\u8868" : projectViewMode === "gantt" ? "\u5C08\u6848\u7368\u7ACB\u7518\u7279\u5716" : "\u8A2D\u8A08\u968E\u6BB5\u6CF3\u9053\u5716"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs text-slate-500" }, "\uFF08", projectTasks.length, " \u9805\u4EFB\u52D9\uFF09"), /* @__PURE__ */ import_react3.default.createElement(
       "button",
       {
         onClick: () => openRenameProjectModal(currentProject),
@@ -1996,14 +2528,38 @@
         onClick: () => setDeletingProject({
           id: currentProject.id,
           name: currentProject.name,
-          taskCount: ganttTasks.length
+          taskCount: projectTasks.length
         }),
         className: "flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 bg-white transition",
         title: "\u522A\u9664\u6B64\u5C08\u6848"
       },
       /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-3 h-3" }),
       "\u522A\u9664\u5C08\u6848"
-    )), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-0.5 text-xs" }, [
+    )), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1 bg-slate-100 rounded-lg p-0.5 text-xs" }, /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        onClick: () => setProjectViewMode("sheet"),
+        className: `flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold transition ${projectViewMode === "sheet" ? "bg-[#1E3F35] text-white shadow-sm" : "text-slate-600 hover:bg-white"}`
+      },
+      /* @__PURE__ */ import_react3.default.createElement(Table2, { className: "w-3.5 h-3.5" }),
+      "\u7368\u7ACB\u8A66\u7B97\u8868"
+    ), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        onClick: () => setProjectViewMode("gantt"),
+        className: `flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold transition ${projectViewMode === "gantt" ? "bg-[#1E3F35] text-white shadow-sm" : "text-slate-600 hover:bg-white"}`
+      },
+      /* @__PURE__ */ import_react3.default.createElement(SquareChartGantt, { className: "w-3.5 h-3.5" }),
+      "\u7518\u7279\u5716"
+    ), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        onClick: () => setProjectViewMode("swimlane"),
+        className: `flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold transition ${projectViewMode === "swimlane" ? "bg-[#1E3F35] text-white shadow-sm" : "text-slate-600 hover:bg-white"}`
+      },
+      /* @__PURE__ */ import_react3.default.createElement(Columns3, { className: "w-3.5 h-3.5" }),
+      "\u6CF3\u9053\u5716"
+    )), projectViewMode === "gantt" && /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-0.5 text-xs" }, [
       { key: "day", label: "\u65E5" },
       { key: "week", label: "\u9031" },
       { key: "month", label: "\u6708" }
@@ -2015,7 +2571,114 @@
         className: `px-2.5 py-1 rounded-md font-semibold ${zoomMode === z.key ? "bg-[#1E3F35] text-white" : "text-slate-600 hover:bg-slate-100"}`
       },
       z.label
-    )))), ganttTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "p-12 text-center text-sm text-slate-400" }, "\u6B64\u5C08\u6848\u76EE\u524D\u5C1A\u7121\u4EFB\u52D9\uFF0C\u8ACB\u5148\u81F3\u300C\u5DE5\u4F5C\u7E3D\u89BD\u300D\u65B0\u589E\u5DE5\u4F5C\u4E26\u6307\u5B9A\u6B64\u5C08\u6848\u3002") : /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex overflow-x-auto" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-[340px] shrink-0 border-r border-slate-200 bg-white" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "h-10 px-3 bg-slate-100 border-b border-slate-200 flex items-center text-xs font-bold text-slate-600" }, "\u4EFB\u52D9\u540D\u7A31 / \u8A2D\u8A08\u968E\u6BB5"), ganttTasks.map((t) => /* @__PURE__ */ import_react3.default.createElement(
+    ))))), projectViewMode === "sheet" ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-3" }, /* @__PURE__ */ import_react3.default.createElement(
+      "form",
+      {
+        onSubmit: (e) => handleAddTask(e, currentProject.id),
+        className: "bg-white rounded-xl border border-slate-200 p-3 shadow-sm flex flex-wrap items-end gap-2"
+      },
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex-1 min-w-[180px]" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u5728\u6B64\u5C08\u6848\uFF08", currentProject.name, "\uFF09\u65B0\u589E\u4EFB\u52D9"), /* @__PURE__ */ import_react3.default.createElement(
+        "input",
+        {
+          type: "text",
+          value: newTaskName,
+          onChange: (e) => setNewTaskName(e.target.value),
+          placeholder: "\u8F38\u5165\u4EFB\u52D9\u5167\u5BB9...",
+          className: "w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1E3F35]"
+        }
+      )),
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-28" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u968E\u6BB5"), /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newDesignStage,
+          onChange: (e) => {
+            const stage = e.target.value;
+            setNewDesignStage(stage);
+            setNewMajorItem(DESIGN_STAGES[stage][0]);
+          },
+          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+        },
+        Object.keys(DESIGN_STAGES).map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
+      )),
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-36" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u5927\u9805"), /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newMajorItem,
+          onChange: (e) => {
+            const item = e.target.value;
+            setNewMajorItem(item);
+            setNewDesignStage(getStageFromMajor(item));
+          },
+          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+        },
+        dynamicAllMajors.map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
+      )),
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-28" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u72C0\u614B"), /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newStatus,
+          onChange: (e) => setNewStatus(e.target.value),
+          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+        },
+        STATUS_OPTIONS.map((s) => /* @__PURE__ */ import_react3.default.createElement("option", { key: s.label, value: s.label }, s.label))
+      )),
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-28" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u7D93\u624B\u4EBA"), /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newAssignee,
+          onChange: (e) => setNewAssignee(e.target.value),
+          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+        },
+        assignees.map((a) => /* @__PURE__ */ import_react3.default.createElement("option", { key: a, value: a }, a))
+      )),
+      /* @__PURE__ */ import_react3.default.createElement(
+        "button",
+        {
+          type: "submit",
+          className: "px-3 py-1.5 bg-[#1E3F35] hover:bg-[#163028] text-white text-xs font-semibold rounded-lg flex items-center gap-1 h-[30px]"
+        },
+        /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" }),
+        "\u65B0\u589E"
+      )
+    ), projectTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 p-12 text-center text-sm text-slate-400 shadow-sm" }, "\u6B64\u5C08\u6848\u8A66\u7B97\u8868\u76EE\u524D\u5C1A\u7121\u8CC7\u6599\uFF0C\u8ACB\u4F7F\u7528\u4E0A\u65B9\u8868\u55AE\u65B0\u589E\u4EFB\u52D9\u3002") : renderSpreadsheetTable(projectTasks, { showProjectCol: false })) : projectViewMode === "swimlane" ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto p-4" }, projectTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "p-10 text-center text-sm text-slate-400" }, "\u6B64\u5C08\u6848\u76EE\u524D\u5C1A\u7121\u4EFB\u52D9\uFF0C\u8ACB\u5148\u5207\u63DB\u81F3\u300C\u7368\u7ACB\u8A66\u7B97\u8868\u300D\u6216\u300C\u5DE5\u4F5C\u7E3D\u89BD\u300D\u65B0\u589E\u5DE5\u4F5C\u3002") : /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-3 min-w-[720px]" }, Object.keys(DESIGN_STAGES).map((stage) => {
+      const stageTasks = projectTasks.filter((t) => t.designStage === stage);
+      return /* @__PURE__ */ import_react3.default.createElement(
+        "div",
+        {
+          key: stage,
+          className: "flex items-stretch border border-slate-200 rounded-xl overflow-hidden bg-slate-50/50"
+        },
+        /* @__PURE__ */ import_react3.default.createElement(
+          "div",
+          {
+            className: `w-36 shrink-0 p-3 flex flex-col justify-center items-start border-r border-slate-200 ${STAGE_BADGE_MAP[stage] || "bg-slate-100 text-slate-700"}`
+          },
+          /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-xs font-bold" }, stage),
+          /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-[10px] opacity-80 mt-0.5" }, stageTasks.length, " \u9805\u4EFB\u52D9")
+        ),
+        /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex-1 p-2.5 flex flex-wrap gap-2.5 items-start min-h-[76px]" }, stageTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-xs text-slate-400 self-center px-2" }, "\u6B64\u968E\u6BB5\u76EE\u524D\u7121\u4EFB\u52D9") : stageTasks.map((t) => {
+          const stStyle = getStatusStyle(t.status);
+          return /* @__PURE__ */ import_react3.default.createElement(
+            "div",
+            {
+              key: t.id,
+              onClick: () => jumpToGantt(t),
+              className: "w-60 bg-white border border-slate-200 hover:border-[#1E3F35] rounded-xl p-2.5 shadow-sm cursor-pointer transition space-y-1.5",
+              title: "\u9EDE\u64CA\u8DF3\u8F49\u81F3\u7518\u7279\u5716\u6AA2\u8996"
+            },
+            /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-start justify-between gap-2" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs font-bold text-slate-800 line-clamp-2" }, t.name), /* @__PURE__ */ import_react3.default.createElement(
+              "span",
+              {
+                className: `shrink-0 px-1.5 py-0.5 rounded-full border text-[10px] font-semibold ${stStyle.bg} ${stStyle.text} ${stStyle.border}`
+              },
+              t.status
+            )),
+            /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-[11px] text-slate-500" }, t.majorItem),
+            /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement("span", null, t.startDate, " ~ ", t.dueDate || "\u672A\u5B9A"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "px-1.5 py-0.5 rounded-full bg-lime-100 text-lime-900 font-semibold" }, t.assignee))
+          );
+        }))
+      );
+    }))) : /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" }, projectTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "p-12 text-center text-sm text-slate-400" }, "\u6B64\u5C08\u6848\u76EE\u524D\u5C1A\u7121\u4EFB\u52D9\uFF0C\u8ACB\u5148\u5207\u63DB\u81F3\u300C\u7368\u7ACB\u8A66\u7B97\u8868\u300D\u6216\u300C\u5DE5\u4F5C\u7E3D\u89BD\u300D\u65B0\u589E\u5DE5\u4F5C\u3002") : /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex overflow-x-auto" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-[340px] shrink-0 border-r border-slate-200 bg-white" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "h-10 px-3 bg-slate-100 border-b border-slate-200 flex items-center text-xs font-bold text-slate-600" }, "\u4EFB\u52D9\u540D\u7A31 / \u8A2D\u8A08\u968E\u6BB5"), projectTasks.map((t) => /* @__PURE__ */ import_react3.default.createElement(
       "div",
       {
         key: t.id,
@@ -2041,7 +2704,7 @@
         },
         label
       );
-    })), ganttTasks.map((t) => {
+    })), projectTasks.map((t) => {
       const taskStart = new Date(t.startDate || "2026-10-01").getTime();
       const offsetDays = Math.max(
         0,
@@ -2065,7 +2728,7 @@
           /* @__PURE__ */ import_react3.default.createElement("span", { className: "truncate" }, t.name)
         )
       );
-    })))))), showAddProjectModal && /* @__PURE__ */ import_react3.default.createElement("div", { className: "fixed inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center z-50 p-4" }, /* @__PURE__ */ import_react3.default.createElement(
+    }))))))), showAddProjectModal && /* @__PURE__ */ import_react3.default.createElement("div", { className: "fixed inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center z-50 p-4" }, /* @__PURE__ */ import_react3.default.createElement(
       "form",
       {
         onSubmit: handleAddProject,
@@ -2107,7 +2770,72 @@
         },
         "\u5EFA\u7ACB\u5C08\u6848"
       ))
-    )), showAssigneeModal && /* @__PURE__ */ import_react3.default.createElement("div", { className: "fixed inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center z-50 p-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md p-5 space-y-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-between" }, /* @__PURE__ */ import_react3.default.createElement("h3", { className: "text-sm font-bold text-slate-900 flex items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement(Users, { className: "w-4 h-4 text-[#1E3F35]" }), "\u7BA1\u7406\u7D93\u624B\u4EBA\uFF08\u65B0\u589E / \u6539\u540D / \u522A\u9664\uFF09"), /* @__PURE__ */ import_react3.default.createElement(
+    )), editingProject && /* @__PURE__ */ import_react3.default.createElement("div", { className: "fixed inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center z-50 p-4" }, /* @__PURE__ */ import_react3.default.createElement(
+      "form",
+      {
+        onSubmit: handleRenameProject,
+        className: "bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm p-5 space-y-4"
+      },
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-between" }, /* @__PURE__ */ import_react3.default.createElement("h3", { className: "text-sm font-bold text-slate-900 flex items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement(Pencil, { className: "w-4 h-4 text-[#1E3F35]" }), "\u91CD\u65B0\u547D\u540D\u5C08\u6848"), /* @__PURE__ */ import_react3.default.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: () => setEditingProject(null),
+          className: "text-slate-400 hover:text-slate-600 text-xs font-bold px-2 py-1"
+        },
+        "\u2715"
+      )),
+      /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-xs font-semibold text-slate-600 mb-1.5" }, "\u5C08\u6848\u65B0\u540D\u7A31"), /* @__PURE__ */ import_react3.default.createElement(
+        "input",
+        {
+          type: "text",
+          autoFocus: true,
+          value: editProjectName,
+          onChange: (e) => setEditProjectName(e.target.value),
+          className: "w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#1E3F35]/20 focus:border-[#1E3F35] outline-none"
+        }
+      )),
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex justify-end gap-2 pt-1" }, /* @__PURE__ */ import_react3.default.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: () => setEditingProject(null),
+          className: "px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 transition"
+        },
+        "\u53D6\u6D88"
+      ), /* @__PURE__ */ import_react3.default.createElement(
+        "button",
+        {
+          type: "submit",
+          className: "px-4 py-1.5 rounded-lg text-xs font-semibold bg-[#1E3F35] hover:bg-[#163028] text-white transition shadow-sm"
+        },
+        "\u5132\u5B58\u540D\u7A31"
+      ))
+    )), deletingProject && /* @__PURE__ */ import_react3.default.createElement("div", { className: "fixed inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center z-50 p-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm p-5 space-y-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-between" }, /* @__PURE__ */ import_react3.default.createElement("h3", { className: "text-sm font-bold text-rose-700 flex items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-4 h-4" }), "\u78BA\u8A8D\u522A\u9664\u5C08\u6848"), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => setDeletingProject(null),
+        className: "text-slate-400 hover:text-slate-600 text-xs font-bold px-2 py-1"
+      },
+      "\u2715"
+    )), /* @__PURE__ */ import_react3.default.createElement("p", { className: "text-xs text-slate-600 leading-relaxed" }, "\u78BA\u5B9A\u8981\u522A\u9664\u5C08\u6848 ", /* @__PURE__ */ import_react3.default.createElement("strong", { className: "text-slate-900" }, "\u300C", deletingProject.name, "\u300D"), " \u55CE\uFF1F", deletingProject.taskCount > 0 && /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-rose-600 font-semibold" }, " ", "\u9019\u5C07\u6703\u4E00\u4F75\u79FB\u9664\u8A72\u5C08\u6848\u4E0B\u7684 ", deletingProject.taskCount, " \u9805\u4EFB\u52D9\u3002")), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex justify-end gap-2 pt-1" }, /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => setDeletingProject(null),
+        className: "px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 transition"
+      },
+      "\u53D6\u6D88"
+    ), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: handleConfirmDeleteProject,
+        className: "px-4 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition shadow-sm"
+      },
+      "\u78BA\u8A8D\u522A\u9664"
+    )))), showAssigneeModal && /* @__PURE__ */ import_react3.default.createElement("div", { className: "fixed inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center z-50 p-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md p-5 space-y-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-between" }, /* @__PURE__ */ import_react3.default.createElement("h3", { className: "text-sm font-bold text-slate-900 flex items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement(Users, { className: "w-4 h-4 text-[#1E3F35]" }), "\u7BA1\u7406\u7D93\u624B\u4EBA\uFF08\u65B0\u589E / \u6539\u540D / \u522A\u9664\uFF09"), /* @__PURE__ */ import_react3.default.createElement(
       "button",
       {
         type: "button",
@@ -2225,6 +2953,22 @@ lucide-react/dist/esm/createLucideIcon.js:
    * See the LICENSE file in the root directory of this source tree.
    *)
 
+lucide-react/dist/esm/icons/arrow-down.js:
+  (**
+   * @license lucide-react v0.511.0 - ISC
+   *
+   * This source code is licensed under the ISC license.
+   * See the LICENSE file in the root directory of this source tree.
+   *)
+
+lucide-react/dist/esm/icons/arrow-up.js:
+  (**
+   * @license lucide-react v0.511.0 - ISC
+   *
+   * This source code is licensed under the ISC license.
+   * See the LICENSE file in the root directory of this source tree.
+   *)
+
 lucide-react/dist/esm/icons/building-2.js:
   (**
    * @license lucide-react v0.511.0 - ISC
@@ -2249,6 +2993,14 @@ lucide-react/dist/esm/icons/cloud.js:
    * See the LICENSE file in the root directory of this source tree.
    *)
 
+lucide-react/dist/esm/icons/columns-3.js:
+  (**
+   * @license lucide-react v0.511.0 - ISC
+   *
+   * This source code is licensed under the ISC license.
+   * See the LICENSE file in the root directory of this source tree.
+   *)
+
 lucide-react/dist/esm/icons/funnel.js:
   (**
    * @license lucide-react v0.511.0 - ISC
@@ -2258,6 +3010,14 @@ lucide-react/dist/esm/icons/funnel.js:
    *)
 
 lucide-react/dist/esm/icons/layout-grid.js:
+  (**
+   * @license lucide-react v0.511.0 - ISC
+   *
+   * This source code is licensed under the ISC license.
+   * See the LICENSE file in the root directory of this source tree.
+   *)
+
+lucide-react/dist/esm/icons/list-tree.js:
   (**
    * @license lucide-react v0.511.0 - ISC
    *
@@ -2306,6 +3066,14 @@ lucide-react/dist/esm/icons/sparkles.js:
    *)
 
 lucide-react/dist/esm/icons/square-chart-gantt.js:
+  (**
+   * @license lucide-react v0.511.0 - ISC
+   *
+   * This source code is licensed under the ISC license.
+   * See the LICENSE file in the root directory of this source tree.
+   *)
+
+lucide-react/dist/esm/icons/table-2.js:
   (**
    * @license lucide-react v0.511.0 - ISC
    *
