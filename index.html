@@ -299,7 +299,9 @@
           // Google Site 原始預設資料中唯一有填「結案日期」的任務（t_1: 2026-09-23 起 21 天 → 2026-10-14）
           var SEED_DUE = { t_1: '2026-10-14' };
           var INITIAL_ASSIGNEES = ['\u4f0a\u5a77', 'ken', '\u738b\u5efa\u7bc9\u5e2b'];
-          var TASK_FIELDS = ['name', 'phaseId', 'designStage', 'majorItem', 'taskType', 'startDate', 'durationDays', 'status', 'remarks', 'assignee', 'dueDate', 'actualEndDate'];
+          var K_SUBITEM = 'ken_sheets_sync_subitem_v3';   // v3 新增：任務「細項」subItem，後端（Apps Script v3）尚未支援時的本機暫存
+          var backendSubItem = false; // 後端（v4）是否支援 subItem 欄位
+          var TASK_FIELDS = ['name', 'phaseId', 'designStage', 'majorItem', 'taskType', 'startDate', 'durationDays', 'status', 'remarks', 'assignee', 'dueDate', 'actualEndDate', 'subItem'];
 
           var ls = window.localStorage;
           var rawGet = Storage.prototype.getItem;
@@ -359,6 +361,9 @@
               majorItem: str(t.majorItem), taskType: str(t.taskType), startDate: str(t.startDate),
               durationDays: Number(t.durationDays) || 14, status: str(t.status), remarks: str(t.remarks), assignee: str(t.assignee)
             };
+            // v3 細項：後端支援時以伺服器為準；否則用本機暫存
+            if (backendSubItem && t.subItem !== undefined) o.subItem = str(t.subItem);
+            else { var sub = lsJSON(K_SUBITEM, {}) || {}; o.subItem = str(sub[o.id]); }
             ['dueDate', 'actualEndDate'].forEach(function (f) {
               var k = extraKey(o.id, f);
               if (Object.prototype.hasOwnProperty.call(extra, k)) { o[f] = str(extra[k]); return; }
@@ -498,6 +503,7 @@
               else { va = str(va); vb = str(vb); }
               // 後端不支援的欄位不列入比較（只存在本機）
               if ((f === 'dueDate' || f === 'actualEndDate') && !backendExtras) return;
+              if (f === 'subItem' && !backendSubItem) return;
               if (va !== vb) { ch[f] = b[f]; any = true; }
             });
             return any ? ch : null;
@@ -542,10 +548,12 @@
               out = { id: t.id, name: t.name, phaseId: t.phaseId, designStage: t.designStage, majorItem: t.majorItem, taskType: t.taskType,
                 startDate: t.startDate, durationDays: Number(t.durationDays) || 14, status: t.status, remarks: t.remarks, assignee: t.assignee };
               if (backendExtras) { out.dueDate = str(t.dueDate); out.actualEndDate = str(t.actualEndDate); }
+              if (backendSubItem) out.subItem = str(t.subItem);
               return out;
             }
             Object.keys(fields).forEach(function (f) { out[f] = fields[f]; });
             if (!backendExtras) { delete out.dueDate; delete out.actualEndDate; }
+            if (!backendSubItem) delete out.subItem;
             return out;
           }
 
@@ -563,6 +571,14 @@
             });
             lsSet(K_EXTRA, JSON.stringify(extra));
             lsSet(K_DUESET, JSON.stringify(known));
+          }
+
+          // v3：後端尚未支援 subItem 時，把「細項」存在本機（只保留目前存在的任務）
+          function saveSubItemLocal(tasks) {
+            if (backendSubItem) return;
+            var sub = {};
+            (tasks || []).forEach(function (t) { if (str(t.subItem)) sub[t.id] = str(t.subItem); });
+            lsSet(K_SUBITEM, JSON.stringify(sub));
           }
 
           // 「結案日期」改變、或有結案日期時改了「立案日期」：換算成 durationDays（結案日期 − 立案日期），
@@ -587,6 +603,7 @@
             if (!backendStructure && structureTouched && cur.structure !== undefined) lsSet(K_LOCAL_STRUCTURE, JSON.stringify({ structure: cur.structure, touched: true }));
             normalizeDue(cur.tasks);
             saveExtrasLocal(cur.tasks);
+            saveSubItemLocal(cur.tasks);
             var ops = computeOps(base, cur);
             var assigneesLocalChanged = !backendAssignees && cur.assignees && !sameJSON(cur.assignees, base.assigneesLocal || cur.assignees);
             if (ops.length) {
@@ -620,6 +637,7 @@
             backendAssignees = Object.prototype.hasOwnProperty.call(data, 'assignees');
             backendStructure = data.supportsStructure === true;
             backendProjectOrder = data.supportsProjectOrder === true;
+            backendSubItem = data.supportsSubItem === true || !!(t0 && Object.prototype.hasOwnProperty.call(t0, 'subItem'));
           }
 
           function setBase(data) {
@@ -722,7 +740,10 @@
               } else if (l && !bb) {
                 // 本機新增、伺服器也已有（剛送出成功）：保留本機額外欄位
                 ['dueDate', 'actualEndDate'].forEach(function (f) { if (l[f] !== undefined && !o[f]) o[f] = l[f]; });
+                if (!backendSubItem && l.subItem !== undefined) o.subItem = l.subItem;
               }
+              // 本機的 subItem（後端未支援時）保留
+              if (l && !backendSubItem && l.subItem !== undefined) o.subItem = l.subItem;
               // 本機的 dueDate / actualEndDate（後端未支援時）保留
               if (l) ['dueDate', 'actualEndDate'].forEach(function (f) { if (!backendExtras && l[f] !== undefined) o[f] = l[f]; });
               out.tasks.push(o);
@@ -763,8 +784,8 @@
             return apiGet().then(function (data) {
               online = true;
               var prevBase = base;
-              var ui = serverToUi(data);
               noteBackend(data);
+              var ui = serverToUi(data);
               var remoteChanged = !prevBase || !sameJSON(prevBase.projects, ui.projects) || !sameJSON(prevBase.tasks, ui.tasks) ||
                 (backendAssignees && !sameJSON(prevBase.assignees, ui.assignees)) ||
                 (backendStructure && !sameJSON(prevBase.structure || null, ui.structure || null));
@@ -840,7 +861,7 @@
           });
 
           window.__kenSync = {
-            state: function () { return { base: base, cur: cur, dirty: dirty, online: online, setters: Object.keys(setters), backendExtras: backendExtras, backendAssignees: backendAssignees, backendStructure: backendStructure, backendProjectOrder: backendProjectOrder, structureTouched: structureTouched }; },
+            state: function () { return { base: base, cur: cur, dirty: dirty, online: online, setters: Object.keys(setters), backendExtras: backendExtras, backendAssignees: backendAssignees, backendStructure: backendStructure, backendProjectOrder: backendProjectOrder, backendSubItem: backendSubItem, structureTouched: structureTouched }; },
             refresh: function () { return fetchRemote(true); }
           };
         })();
@@ -1468,6 +1489,7 @@
     const [newPhaseId, setNewPhaseId] = (0, import_react3.useState)("p_3");
     const [newDesignStage, setNewDesignStage] = (0, import_react3.useState)("\u898F\u5283\u8A2D\u8A08");
     const [newMajorItem, setNewMajorItem] = (0, import_react3.useState)("\u7522\u54C1\u5B9A\u4F4D");
+    const [newSubItem, setNewSubItem] = (0, import_react3.useState)("");
     const [newTaskType, setNewTaskType] = (0, import_react3.useState)("\u767C\u5305");
     const [newStartDate, setNewStartDate] = (0, import_react3.useState)("2026-12-22");
     const [newDueDate, setNewDueDate] = (0, import_react3.useState)("2027-01-05");
@@ -1493,6 +1515,7 @@
       project: 100,
       stage: 104,
       major: 160,
+      subItem: 160,
       startDate: 132,
       dueDate: 132,
       actualEndDate: 132,
@@ -1592,6 +1615,14 @@
     const dynamicAllMajors = (0, import_react3.useMemo)(() => {
       return stageStructure.flatMap((s) => s.majors.map((m) => ({ stage: s.stage, item: m.name })));
     }, [stageStructure]);
+    const getSubItemsForMajor = (majorName) => {
+      for (const s of stageStructure) {
+        const found = s.majors.find((m) => m.name === majorName);
+        if (found)
+          return found.subItems || [];
+      }
+      return [];
+    };
     const handleAddMajor = (stageName) => {
       const name = (newMajorInputs[stageName] || "").trim();
       if (!name)
@@ -1839,6 +1870,7 @@
         phaseId: targetPhaseId,
         designStage: newDesignStage,
         majorItem: newMajorItem,
+        subItem: newSubItem,
         taskType: newTaskType,
         startDate: newStartDate,
         dueDate: newDueDate,
@@ -1850,6 +1882,7 @@
       };
       setTasks((prev) => [...prev, newTask]);
       setNewTaskName("");
+      setNewSubItem("");
       setNewRemarks("");
       setNewActualEndDate("");
       showToast("\u5DF2\u65B0\u589E\u5DE5\u4F5C\u4E26\u540C\u6B65\u81F3\u5C0D\u61C9\u5C08\u6848\u8A66\u7B97\u8868\u8207\u7518\u7279\u5716");
@@ -1904,6 +1937,7 @@
         ...showProjectCol ? [{ key: "project", label: "\u5C08\u6848" }] : [],
         { key: "stage", label: "\u968E\u6BB5" },
         { key: "major", label: "\u5927\u9805" },
+        { key: "subItem", label: "\u7D30\u9805" },
         { key: "startDate", label: "\u7ACB\u6848\u65E5\u671F" },
         { key: "dueDate", label: "\u7D50\u6848\u65E5\u671F" },
         { key: "actualEndDate", label: "\u5BE6\u969B\u7D50\u6848\u65E5\u671F" },
@@ -1951,14 +1985,37 @@
             value: task.designStage,
             onChange: (e) => {
               const nextStage = e.target.value;
+              const nextMajor = (dynamicDesignStages[nextStage] || [])[0] || "";
               saveTask(task.id, {
                 designStage: nextStage,
-                majorItem: DESIGN_STAGES[nextStage][0]
+                majorItem: nextMajor,
+                subItem: ""
               });
             },
             className: `w-full px-2 py-0.5 rounded-full border text-[11px] font-semibold outline-none ${STAGE_BADGE_MAP[task.designStage] || STAGE_BADGE_MAP["\u898F\u5283\u8A2D\u8A08"]}`
           },
           Object.keys(DESIGN_STAGES).map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
+        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          "select",
+          {
+            value: task.majorItem,
+            onChange: (e) => saveTask(task.id, {
+              majorItem: e.target.value,
+              designStage: getStageFromMajor(e.target.value),
+              subItem: ""
+            }),
+            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
+          },
+          dynamicAllMajors.map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
+        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+          "select",
+          {
+            value: task.subItem || "",
+            onChange: (e) => saveTask(task.id, { subItem: e.target.value }),
+            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
+          },
+          /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u7D30\u9805\uFF09"),
+          getSubItemsForMajor(task.majorItem).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
         )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
           "select",
           {
@@ -2309,10 +2366,20 @@
             const item = e.target.value;
             setNewMajorItem(item);
             setNewDesignStage(getStageFromMajor(item));
+            setNewSubItem("");
           },
           className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
         },
         Object.entries(dynamicDesignStages).map(([stage, items]) => /* @__PURE__ */ import_react3.default.createElement("optgroup", { key: stage, label: stage }, items.map((item) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))))
+      )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u7D30\u9805"), /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newSubItem,
+          onChange: (e) => setNewSubItem(e.target.value),
+          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+        },
+        /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u7D30\u9805\uFF09"),
+        getSubItemsForMajor(newMajorItem).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
       )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u985E\u578B"), /* @__PURE__ */ import_react3.default.createElement(
         "select",
         {
@@ -2608,10 +2675,21 @@
             const item = e.target.value;
             setNewMajorItem(item);
             setNewDesignStage(getStageFromMajor(item));
+            setNewSubItem("");
           },
           className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
         },
         dynamicAllMajors.map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
+      )),
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-36" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u7D30\u9805"), /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newSubItem,
+          onChange: (e) => setNewSubItem(e.target.value),
+          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+        },
+        /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u7D30\u9805\uFF09"),
+        getSubItemsForMajor(newMajorItem).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
       )),
       /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-28" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u72C0\u614B"), /* @__PURE__ */ import_react3.default.createElement(
         "select",
