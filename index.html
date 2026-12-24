@@ -1983,6 +1983,17 @@
       const totalDays = Math.max(45, Math.ceil((maxDate - minDate) / 864e5));
       return { start: minDate, totalDays };
     }, [projectTasks]);
+    // 今日參考線：與任務列相同的日期換算（"YYYY-MM-DD" 以 UTC 午夜解析），今天取本地日期組成 "YYYY-MM-DD"
+    const ganttToday = (() => {
+      const now = /* @__PURE__ */ new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      const todayMs = (/* @__PURE__ */ new Date(now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()))).getTime();
+      const startMs = timelineRange.start.getTime();
+      const endMs = startMs + timelineRange.totalDays * 864e5;
+      if (!(todayMs >= startMs && todayMs < endMs)) return null;
+      const offsetDays = (todayMs - startMs) / 864e5;
+      return { left: (offsetDays + 0.5) * dayWidth, label: (now.getMonth() + 1) + "/" + pad(now.getDate()) };
+    })();
     const getProjectName = (phaseId) => {
       var _a;
       return ((_a = projects.find((p) => p.id === phaseId)) == null ? void 0 : _a.name) || "\u672A\u5206\u985E";
@@ -2998,7 +3009,22 @@
           /* @__PURE__ */ import_react3.default.createElement("span", { className: "truncate" }, t.name)
         )
       );
-    }))))))), showAddProjectModal && /* @__PURE__ */ import_react3.default.createElement("div", { className: "fixed inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center z-50 p-4" }, /* @__PURE__ */ import_react3.default.createElement(
+    }), ganttToday && /* @__PURE__ */ import_react3.default.createElement(
+      "div",
+      {
+        "data-today-line": "1",
+        className: "absolute top-0 bottom-0 z-10 pointer-events-none",
+        style: { left: ganttToday.left, width: 0, borderLeft: "2px dashed #f43f5e" },
+        title: "今日 " + ganttToday.label
+      },
+      /* @__PURE__ */ import_react3.default.createElement(
+        "span",
+        {
+          className: "absolute top-1 left-0 -translate-x-1/2 bg-rose-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow-sm whitespace-nowrap leading-tight z-10"
+        },
+        "今日 " + ganttToday.label
+      )
+    ))))))), showAddProjectModal && /* @__PURE__ */ import_react3.default.createElement("div", { className: "fixed inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center z-50 p-4" }, /* @__PURE__ */ import_react3.default.createElement(
       "form",
       {
         onSubmit: handleAddProject,
