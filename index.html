@@ -3620,6 +3620,40 @@
         }
         return "bg-slate-300";
       };
+      // dept-lit: 亮燈時整列 / 整條長條上色（與 getGroupLightClass 相同判斷）
+      const getGroupLightTone = (list) => {
+        if (!list || list.length === 0)
+          return "gray";
+        if (list.some((t) => t.status === "\u8655\u7406\u4E2D"))
+          return "green";
+        if (list.some((t) => t.status !== "\u672A\u958B\u59CB" && t.status !== "\u5DF2\u5B8C\u6210"))
+          return "amber";
+        return "gray";
+      };
+      const getMajorLitBarClass = (list) => {
+        const tone = getGroupLightTone(list);
+        if (tone === "green")
+          return "rounded-lg border border-emerald-300 bg-emerald-100 text-emerald-900 shadow-[0_0_8px_rgba(16,185,129,0.35)] hover:bg-emerald-200";
+        if (tone === "amber")
+          return "rounded-lg border border-amber-300 bg-amber-100 text-amber-900 shadow-[0_0_8px_rgba(245,158,11,0.35)] hover:bg-amber-200";
+        return "rounded border border-transparent text-slate-700 hover:bg-slate-100";
+      };
+      const getSubLitBarClass = (list, isExpanded) => {
+        const tone = getGroupLightTone(list);
+        if (tone === "green")
+          return `bg-emerald-100 border-emerald-400 hover:bg-emerald-200 hover:border-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.35)] ${isExpanded ? "ring-2 ring-emerald-400/70" : ""}`;
+        if (tone === "amber")
+          return `bg-amber-100 border-amber-400 hover:bg-amber-200 hover:border-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.35)] ${isExpanded ? "ring-2 ring-amber-400/70" : ""}`;
+        return isExpanded ? "bg-emerald-50 border-[#1E3F35]/40" : "bg-white border-slate-200 hover:border-[#1E3F35]/40";
+      };
+      const getLitTextClass = (list, fallback) => {
+        const tone = getGroupLightTone(list);
+        if (tone === "green")
+          return "text-emerald-900";
+        if (tone === "amber")
+          return "text-amber-900";
+        return fallback;
+      };
       return /* @__PURE__ */ import_react3.default.createElement("div", { className: "min-w-[960px]" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex border-b border-slate-200 bg-slate-100 sticky top-0 z-10" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-36 shrink-0 px-3 py-2.5 text-xs font-bold text-[#1E3F35] border-r border-slate-200 flex items-center justify-center" }, "\u968E\u6BB5 / \u5927\u9805"), deptColumns.map((dept) => /* @__PURE__ */ import_react3.default.createElement(
         "div",
         {
@@ -3964,7 +3998,7 @@
                       subItem: ""
                     });
                   },
-                  className: `flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-grab active:cursor-grabbing transition ${(draggingMajorInfo == null ? void 0 : draggingMajorInfo.majorId) === major.id ? "opacity-40" : ""} ${dragOverMajorKey === `${dept}__${major.id}` ? "bg-emerald-50 ring-2 ring-[#1E3F35]/50" : ""}`,
+                  className: `flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] font-bold cursor-grab active:cursor-grabbing transition ${getMajorLitBarClass(majorTasks)} ${(draggingMajorInfo == null ? void 0 : draggingMajorInfo.majorId) === major.id ? "opacity-40" : ""} ${dragOverMajorKey === `${dept}__${major.id}` ? "bg-emerald-50 ring-2 ring-[#1E3F35]/50" : ""}`,
                   title: "\u6309\u4F4F\u53EF\u62D6\u66F3\u81F3\u5176\u4ED6\u968E\u6BB5 \u2022 \u53F3\u9375\u6539\u540D\u3001\u522A\u9664\u3001\u65B0\u589E\u9805\u76EE\u6216\u6307\u6D3E\u4EFB\u52D9"
                 },
                 /* @__PURE__ */ import_react3.default.createElement(
@@ -4051,7 +4085,7 @@
                         subItem: sub === "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? "" : sub
                       });
                     },
-                    className: `w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg border text-left transition cursor-pointer ${sub !== "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? "cursor-grab active:cursor-grabbing" : ""} ${(draggingSubInfo == null ? void 0 : draggingSubInfo.subItem) === sub && (draggingSubInfo == null ? void 0 : draggingSubInfo.majorId) === major.id ? "opacity-40 border-dashed border-[#1E3F35]" : isExpanded ? "bg-emerald-50 border-[#1E3F35]/40" : "bg-white border-slate-200 hover:border-[#1E3F35]/40"}`
+                    className: `w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg border text-left transition cursor-pointer ${sub !== "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? "cursor-grab active:cursor-grabbing" : ""} ${(draggingSubInfo == null ? void 0 : draggingSubInfo.subItem) === sub && (draggingSubInfo == null ? void 0 : draggingSubInfo.majorId) === major.id ? "opacity-40 border-dashed border-[#1E3F35] bg-white" : getSubLitBarClass(itemTasks, isExpanded)}`
                   },
                   /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1.5 min-w-0 flex-1" }, /* @__PURE__ */ import_react3.default.createElement(
                     "span",
@@ -4065,7 +4099,7 @@
                       title: "\u5305\u542B\u95DC\u9375\u7BC0\u9EDE"
                     },
                     "\u2605"
-                  ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-[11px] font-semibold text-slate-800 truncate" }, sub)),
+                  ), /* @__PURE__ */ import_react3.default.createElement("span", { className: `text-[11px] font-semibold truncate ${getLitTextClass(itemTasks, "text-slate-800")}` }, sub)),
                   /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-0.5 shrink-0" }, sub !== "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" && /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement(
                     "button",
                     {
