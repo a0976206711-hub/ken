@@ -279,7 +279,7 @@
     </head>
     <body class="bg-background text-foreground">
         <div id="root"></div>
-        <!-- Google Sheets 共編同步層 v7（只取代原本 localStorage 單機儲存；畫面與元件完全沿用 Google Site v7 原始碼） -->
+        <!-- Google Sheets 共編同步層 v8（只取代原本 localStorage 單機儲存；畫面與元件完全沿用 Google Site v8 原始碼） -->
         <script>
         (function () {
           var API_URL = 'https://script.google.com/macros/s/AKfycbwYHzKCrWosf0k9dN-TVmRy5IMw_wYAn3H95pzpSj73ZSTjmmpXItt3OA6ZBHbb_fcf/exec';
@@ -306,9 +306,11 @@
           // Google Site 原始預設資料中唯一有填「結案日期」的任務（t_1: 2026-09-23 起 21 天 → 2026-10-14）
           var SEED_DUE = { t_1: '2026-10-14' };
           var INITIAL_ASSIGNEES = ['\u4f0a\u5a77', 'ken', '\u738b\u5efa\u7bc9\u5e2b'];
+          var K_MILESTONE = 'ken_sheets_sync_milestone_v8'; // v8 新增：任務「關鍵節點」isKeyMilestone / milestoneColor，後端（Apps Script v5）尚未支援時的本機暫存 { taskId: { k: bool, c: color } }
+          var backendMilestone = false; // 後端（Apps Script v6）是否支援 isKeyMilestone / milestoneColor
           var K_SUBITEM = 'ken_sheets_sync_subitem_v3';   // v3 新增：任務「細項」subItem，後端（Apps Script v3）尚未支援時的本機暫存
           var backendSubItem = false; // 後端（v4）是否支援 subItem 欄位
-          var TASK_FIELDS = ['name', 'phaseId', 'designStage', 'majorItem', 'taskType', 'startDate', 'durationDays', 'status', 'remarks', 'assignee', 'dueDate', 'actualEndDate', 'subItem', 'department'];
+          var TASK_FIELDS = ['name', 'phaseId', 'designStage', 'majorItem', 'taskType', 'startDate', 'durationDays', 'status', 'remarks', 'assignee', 'dueDate', 'actualEndDate', 'subItem', 'department', 'isKeyMilestone', 'milestoneColor'];
 
           var ls = window.localStorage;
           var rawGet = Storage.prototype.getItem;
@@ -385,8 +387,19 @@
             // v7 部門：後端支援時以伺服器為準；否則用本機暫存
             if (backendDepartment && t.department !== undefined) { if (str(t.department)) o.department = str(t.department); }
             else { var dm = lsJSON(K_TASK_DEPT, {}) || {}; if (dm[o.id]) o.department = str(dm[o.id]); }
+            // v8 關鍵節點：後端支援時以伺服器為準；否則用本機暫存
+            if (backendMilestone && (t.isKeyMilestone !== undefined || t.milestoneColor !== undefined)) {
+              if (asBool(t.isKeyMilestone)) o.isKeyMilestone = true;
+              if (str(t.milestoneColor)) o.milestoneColor = str(t.milestoneColor);
+            } else {
+              var mm = lsJSON(K_MILESTONE, {}) || {};
+              var mv = mm[o.id];
+              if (mv) { if (mv.k) o.isKeyMilestone = true; if (mv.c) o.milestoneColor = str(mv.c); }
+            }
             return o;
           }
+
+          function asBool(v) { if (v === true) return true; var s = str(v).trim().toLowerCase(); return s === 'true' || s === '1' || s === 'yes'; }
 
           function serverToUi(data) {
             var extra = loadExtra();
@@ -532,6 +545,8 @@
               if ((f === 'dueDate' || f === 'actualEndDate') && !backendExtras) return;
               if (f === 'subItem' && !backendSubItem) return;
               if (f === 'department' && !backendDepartment) return;
+              if ((f === 'isKeyMilestone' || f === 'milestoneColor') && !backendMilestone) return;
+              if (f === 'isKeyMilestone') { if (!!a[f] !== !!b[f]) { ch[f] = !!b[f]; any = true; } return; }
               if (va !== vb) { ch[f] = b[f]; any = true; }
             });
             return any ? ch : null;
@@ -580,12 +595,14 @@
               if (backendExtras) { out.dueDate = str(t.dueDate); out.actualEndDate = str(t.actualEndDate); }
               if (backendSubItem) out.subItem = str(t.subItem);
               if (backendDepartment && str(t.department)) out.department = str(t.department);
+              if (backendMilestone) { out.isKeyMilestone = !!t.isKeyMilestone; if (str(t.milestoneColor)) out.milestoneColor = str(t.milestoneColor); }
               return out;
             }
             Object.keys(fields).forEach(function (f) { out[f] = fields[f]; });
             if (!backendExtras) { delete out.dueDate; delete out.actualEndDate; }
             if (!backendSubItem) delete out.subItem;
             if (!backendDepartment) delete out.department;
+            if (!backendMilestone) { delete out.isKeyMilestone; delete out.milestoneColor; }
             return out;
           }
 
@@ -635,6 +652,14 @@
             lsSet(K_TASK_DEPT, JSON.stringify(dm));
           }
 
+          // v8：後端尚未支援關鍵節點時，把 isKeyMilestone / milestoneColor 存在本機（只保留目前存在的任務）
+          function saveMilestoneLocal(tasks) {
+            if (backendMilestone) return;
+            var mm = {};
+            (tasks || []).forEach(function (t) { if (t.isKeyMilestone || str(t.milestoneColor)) mm[t.id] = { k: !!t.isKeyMilestone, c: str(t.milestoneColor) }; });
+            lsSet(K_MILESTONE, JSON.stringify(mm));
+          }
+
           function onLocalSave() {
             if (applyingRemote) return;
             if (!cur.projects || !cur.tasks) return;
@@ -645,6 +670,7 @@
             saveExtrasLocal(cur.tasks);
             saveSubItemLocal(cur.tasks);
             saveDeptLocal(cur.tasks);
+            saveMilestoneLocal(cur.tasks);
             if (!backendDepts && deptsTouched && cur.depts !== undefined) lsSet(K_LOCAL_DEPTS, JSON.stringify({ depts: cur.depts, touched: true }));
             var ops = computeOps(base, cur);
             var assigneesLocalChanged = !backendAssignees && cur.assignees && !sameJSON(cur.assignees, base.assigneesLocal || cur.assignees);
@@ -682,6 +708,7 @@
             backendSubItem = data.supportsSubItem === true || !!(t0 && Object.prototype.hasOwnProperty.call(t0, 'subItem'));
             backendDepts = data.supportsDepts === true;
             backendDepartment = data.supportsDepartment === true || !!(t0 && Object.prototype.hasOwnProperty.call(t0, 'department'));
+            backendMilestone = data.supportsKeyMilestone === true || !!(t0 && (Object.prototype.hasOwnProperty.call(t0, 'isKeyMilestone') || Object.prototype.hasOwnProperty.call(t0, 'milestoneColor')));
           }
 
           function setBase(data) {
@@ -786,9 +813,16 @@
                 ['dueDate', 'actualEndDate'].forEach(function (f) { if (l[f] !== undefined && !o[f]) o[f] = l[f]; });
                 if (!backendSubItem && l.subItem !== undefined) o.subItem = l.subItem;
                 if (!backendDepartment && l.department !== undefined) o.department = l.department;
+                if (!backendMilestone && l.isKeyMilestone !== undefined) o.isKeyMilestone = l.isKeyMilestone;
+                if (!backendMilestone && l.milestoneColor !== undefined) o.milestoneColor = l.milestoneColor;
               }
               // 本機的部門（後端未支援時）保留
               if (l && !backendDepartment && l.department !== undefined) o.department = l.department;
+              // 本機的關鍵節點（後端未支援時）保留
+              if (l && !backendMilestone) {
+                if (l.isKeyMilestone !== undefined) o.isKeyMilestone = l.isKeyMilestone; else delete o.isKeyMilestone;
+                if (l.milestoneColor !== undefined) o.milestoneColor = l.milestoneColor; else delete o.milestoneColor;
+              }
               // 本機的 subItem（後端未支援時）保留
               if (l && !backendSubItem && l.subItem !== undefined) o.subItem = l.subItem;
               // 本機的 dueDate / actualEndDate（後端未支援時）保留
@@ -921,7 +955,7 @@
           });
 
           window.__kenSync = {
-            state: function () { return { base: base, cur: cur, dirty: dirty, online: online, setters: Object.keys(setters), backendExtras: backendExtras, backendAssignees: backendAssignees, backendStructure: backendStructure, backendProjectOrder: backendProjectOrder, backendSubItem: backendSubItem, structureTouched: structureTouched, backendDepts: backendDepts, backendDepartment: backendDepartment, deptsTouched: deptsTouched, depts: cur.depts }; },
+            state: function () { return { base: base, cur: cur, dirty: dirty, online: online, setters: Object.keys(setters), backendExtras: backendExtras, backendAssignees: backendAssignees, backendStructure: backendStructure, backendProjectOrder: backendProjectOrder, backendSubItem: backendSubItem, structureTouched: structureTouched, backendDepts: backendDepts, backendDepartment: backendDepartment, backendMilestone: backendMilestone, deptsTouched: deptsTouched, depts: cur.depts }; },
             refresh: function () { return fetchRemote(true); }
           };
         })();
@@ -1471,8 +1505,7 @@
     \u8A55\u4F30: "bg-slate-100 text-slate-700 border-slate-200",
     \u898F\u5283\u8A2D\u8A08: "bg-blue-50 text-blue-700 border-blue-200",
     \u8ACB\u7167: "bg-amber-50 text-amber-700 border-amber-200",
-    \u65BD\u5DE5: "bg-emerald-50 text-emerald-700 border-emerald-200",
-    \u884C\u653F: "bg-pink-50 text-pink-700 border-pink-200"
+    \u65BD\u5DE5: "bg-emerald-50 text-emerald-700 border-emerald-200"
   };
   var STAGE_BAR_MAP = {
     "A \u571F\u5730\u8A55\u4F30\u968E\u6BB5": "bg-slate-600",
@@ -1487,8 +1520,7 @@
     \u8A55\u4F30: "bg-slate-600",
     \u898F\u5283\u8A2D\u8A08: "bg-blue-600",
     \u8ACB\u7167: "bg-amber-500",
-    \u65BD\u5DE5: "bg-[#1E3F35]",
-    \u884C\u653F: "bg-pink-400"
+    \u65BD\u5DE5: "bg-[#1E3F35]"
   };
   var INITIAL_PROJECTS = [
     { id: "p_1", name: "\u4E00\u9662\u9999" },
@@ -1779,10 +1811,15 @@
           }) : s
         )
       );
+      if (targetName) {
+        setTasks(
+          (prev) => prev.filter((t) => !(t.designStage === stageName && t.majorItem === targetName))
+        );
+      }
       if (targetName && filterMajor === targetName) {
         setFilterMajor("all");
       }
-      showToast("\u5DF2\u522A\u9664\u9805\u76EE");
+      showToast("\u5DF2\u522A\u9664\u9805\u76EE\u8207\u95DC\u806F\u4EFB\u52D9");
     };
     const [stageStructure, setStageStructure] = (0, import_react3.useState)(() => {
       try {
@@ -2393,17 +2430,6 @@
       const totalDays = Math.max(45, Math.ceil((maxDate - minDate) / 864e5));
       return { start: minDate, totalDays };
     }, [projectTasks]);
-    // 今日參考線：與任務列相同的日期換算（"YYYY-MM-DD" 以 UTC 午夜解析），今天取本地日期組成 "YYYY-MM-DD"
-    const ganttToday = (() => {
-      const now = /* @__PURE__ */ new Date();
-      const pad = (n) => String(n).padStart(2, "0");
-      const todayMs = (/* @__PURE__ */ new Date(now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()))).getTime();
-      const startMs = timelineRange.start.getTime();
-      const endMs = startMs + timelineRange.totalDays * 864e5;
-      if (!(todayMs >= startMs && todayMs < endMs)) return null;
-      const offsetDays = (todayMs - startMs) / 864e5;
-      return { left: (offsetDays + 0.5) * dayWidth, label: (now.getMonth() + 1) + "/" + pad(now.getDate()) };
-    })();
     const getProjectName = (phaseId) => {
       var _a;
       return ((_a = projects.find((p) => p.id === phaseId)) == null ? void 0 : _a.name) || "\u672A\u5206\u985E";
@@ -3651,363 +3677,318 @@
           },
           /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" })
         )
-      ))), /* @__PURE__ */ import_react3.default.createElement("div", { className: "divide-y divide-dashed divide-rose-300" }, stageStructure.map((stageObj) => /* @__PURE__ */ import_react3.default.createElement("div", { key: stageObj.stage, className: "flex items-stretch" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-36 shrink-0 border-r border-slate-200 bg-slate-50/70 px-3 py-3 flex flex-col justify-between" }, /* @__PURE__ */ import_react3.default.createElement(
-        "span",
-        {
-          className: `self-start px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${STAGE_BADGE_MAP[stageObj.stage] || "bg-slate-100 text-slate-700 border-slate-200"}`
-        },
-        stageObj.stage
-      ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-[10px] text-slate-400 mt-2" }, stageObj.majors.length, " \u500B\u5927\u9805")), deptColumns.map((dept) => {
-        const deptStageTasks = projectTasks.filter(
-          (t) => (t.department || "\u958B\u767C\u8655") === dept && t.designStage === stageObj.stage
+      ))), /* @__PURE__ */ import_react3.default.createElement("div", { className: "divide-y divide-dashed divide-rose-300" }, stageStructure.map((stageObj) => {
+        const stageKeyTasks = projectTasks.filter(
+          (t) => t.designStage === stageObj.stage && t.isKeyMilestone
         );
-        const deptMajors = stageObj.majors.filter((major) => {
-          const hasTask = deptStageTasks.some((t) => t.majorItem === major.name);
-          if (hasTask)
-            return true;
-          const allowedDepts = MAJOR_DEPT_MAP[major.name];
-          if (!allowedDepts)
-            return true;
-          return allowedDepts.includes(dept);
-        });
-        return /* @__PURE__ */ import_react3.default.createElement(
-          "div",
+        const milestoneColorMap = {
+          rose: {
+            dot: "bg-rose-500",
+            bg: "bg-rose-50 border-rose-300 text-rose-800",
+            line: "bg-rose-400"
+          },
+          amber: {
+            dot: "bg-amber-500",
+            bg: "bg-amber-50 border-amber-300 text-amber-800",
+            line: "bg-amber-400"
+          },
+          purple: {
+            dot: "bg-purple-500",
+            bg: "bg-purple-50 border-purple-300 text-purple-800",
+            line: "bg-purple-400"
+          },
+          sky: {
+            dot: "bg-sky-500",
+            bg: "bg-sky-50 border-sky-300 text-sky-800",
+            line: "bg-sky-400"
+          }
+        };
+        return /* @__PURE__ */ import_react3.default.createElement("div", { key: stageObj.stage, className: "flex items-stretch" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-44 shrink-0 border-r border-slate-200 bg-slate-50/90 px-2.5 py-3 flex flex-col justify-between gap-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-1.5" }, /* @__PURE__ */ import_react3.default.createElement(
+          "span",
           {
-            key: dept,
-            onContextMenu: (e) => {
-              e.preventDefault();
-              setDeptContextMenu({
-                x: Math.min(e.clientX, window.innerWidth - 220),
-                y: Math.min(e.clientY, window.innerHeight - 220),
-                dept,
-                stage: stageObj.stage,
-                majorId: null,
-                majorName: "",
-                subItem: ""
-              });
+            className: `inline-block px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${STAGE_BADGE_MAP[stageObj.stage] || "bg-slate-100 text-slate-700 border-slate-200"}`
+          },
+          stageObj.stage
+        ), stageKeyTasks.length > 0 && /* @__PURE__ */ import_react3.default.createElement("div", { className: "pt-1.5 space-y-1.5 border-t border-slate-200/80" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-[9px] font-bold text-slate-500 flex items-center gap-1" }, /* @__PURE__ */ import_react3.default.createElement("span", null, "\u2605"), /* @__PURE__ */ import_react3.default.createElement("span", null, "\u95DC\u9375\u7BC0\u9EDE (", stageKeyTasks.length, ")")), stageKeyTasks.map((kt) => {
+          const c = milestoneColorMap[kt.milestoneColor || "rose"] || milestoneColorMap.rose;
+          return /* @__PURE__ */ import_react3.default.createElement(
+            "div",
+            {
+              key: kt.id,
+              onClick: () => {
+                const targetDept = kt.department || "\u958B\u767C\u8655";
+                const targetSub = kt.subItem || "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09";
+                const expandKey = `${targetDept}__${stageObj.stage}__${kt.majorItem}__${targetSub}`;
+                setExpandedDeptItems((prev) => __spreadProps(__spreadValues({}, prev), { [expandKey]: true }));
+                setHighlightedTaskId(kt.id);
+                setTimeout(() => setHighlightedTaskId(null), 2600);
+              },
+              className: `cursor-pointer rounded-lg border px-1.5 py-1 text-[10px] space-y-1 shadow-xs transition hover:scale-[1.02] hover:shadow-md ${c.bg} ${highlightedTaskId === kt.id ? "ring-2 ring-offset-1 ring-slate-600" : ""}`,
+              title: "\u9EDE\u64CA\u81EA\u52D5\u5C55\u958B\u4E26\u9AD8\u4EAE\u53F3\u5074\u5C0D\u61C9\u7D30\u9805"
             },
-            onDragOver: (e) => {
-              if (!draggingMajorInfo && !draggingSubInfo && !draggingTaskInfo)
-                return;
-              e.preventDefault();
-              if (e.dataTransfer)
-                e.dataTransfer.dropEffect = "move";
-              setDragOverMajorKey(`${dept}__STAGE__${stageObj.stage}`);
-            },
-            onDragLeave: (e) => {
-              if (dragOverMajorKey === `${dept}__STAGE__${stageObj.stage}` && !e.currentTarget.contains(e.relatedTarget)) {
-                setDragOverMajorKey(null);
-              }
-            },
-            onDrop: (e) => {
-              var _a;
-              e.preventDefault();
-              e.stopPropagation();
-              if (draggingMajorInfo) {
-                const mInfo = draggingMajorInfo;
-                setDragOverMajorKey(null);
-                setDraggingMajorInfo(null);
-                if (mInfo.stage === stageObj.stage)
+            /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1 font-bold truncate", title: kt.name }, /* @__PURE__ */ import_react3.default.createElement("span", { className: `w-1.5 h-1.5 rounded-full shrink-0 ${c.dot}` }), /* @__PURE__ */ import_react3.default.createElement("span", { className: "truncate" }, kt.name)),
+            /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1 text-[9px] font-mono opacity-90" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: `w-1.5 h-1.5 rounded-full shrink-0 ${c.dot}` }), /* @__PURE__ */ import_react3.default.createElement("span", { className: "shrink-0" }, kt.startDate ? kt.startDate.slice(5) : "?"), /* @__PURE__ */ import_react3.default.createElement("span", { className: `h-0.5 flex-1 rounded-full ${c.line}` }), /* @__PURE__ */ import_react3.default.createElement("span", { className: "shrink-0" }, kt.dueDate ? kt.dueDate.slice(5) : "?"), /* @__PURE__ */ import_react3.default.createElement("span", { className: `w-1.5 h-1.5 rounded-full shrink-0 ${c.dot}` }))
+          );
+        }))), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-[10px] text-slate-400" }, stageObj.majors.length, " \u500B\u5927\u9805")), deptColumns.map((dept) => {
+          const deptStageTasks = projectTasks.filter(
+            (t) => (t.department || "\u958B\u767C\u8655") === dept && t.designStage === stageObj.stage
+          );
+          const deptMajors = stageObj.majors.filter((major) => {
+            const allowed = MAJOR_DEPT_MAP[major.name];
+            if (!allowed)
+              return true;
+            if (allowed.includes(dept))
+              return true;
+            return deptStageTasks.some((t) => t.majorItem === major.name);
+          });
+          return /* @__PURE__ */ import_react3.default.createElement(
+            "div",
+            {
+              key: dept,
+              onContextMenu: (e) => {
+                e.preventDefault();
+                setDeptContextMenu({
+                  x: Math.min(e.clientX, window.innerWidth - 210),
+                  y: Math.min(e.clientY, window.innerHeight - 190),
+                  dept,
+                  stage: stageObj.stage,
+                  majorId: "",
+                  majorName: "",
+                  subItem: ""
+                });
+              },
+              onDragOver: (e) => {
+                if (!draggingMajorInfo && !draggingSubInfo && !draggingTaskInfo)
                   return;
-                let movedMajor = null;
-                setStageStructure((prev) => {
-                  const removed = prev.map((s) => {
-                    if (s.stage === mInfo.stage) {
+                e.preventDefault();
+                if (e.dataTransfer)
+                  e.dataTransfer.dropEffect = "move";
+                setDragOverMajorKey(`${dept}__STAGE__${stageObj.stage}`);
+              },
+              onDragLeave: () => {
+                if (dragOverMajorKey === `${dept}__STAGE__${stageObj.stage}`) {
+                  setDragOverMajorKey(null);
+                }
+              },
+              onDrop: (e) => {
+                var _a;
+                if (draggingMajorInfo) {
+                  const mInfo = draggingMajorInfo;
+                  setDragOverMajorKey(null);
+                  setDraggingMajorInfo(null);
+                  if (mInfo.stage === stageObj.stage)
+                    return;
+                  setStageStructure((prev) => {
+                    let movedMajor = null;
+                    const removed = prev.map((s) => {
+                      if (s.stage !== mInfo.stage)
+                        return s;
                       const found = s.majors.find((m) => m.id === mInfo.majorId);
                       if (found)
                         movedMajor = found;
                       return __spreadProps(__spreadValues({}, s), {
                         majors: s.majors.filter((m) => m.id !== mInfo.majorId)
                       });
-                    }
-                    return s;
-                  });
-                  if (!movedMajor)
-                    return prev;
-                  return removed.map(
-                    (s) => s.stage === stageObj.stage ? __spreadProps(__spreadValues({}, s), { majors: [...s.majors, movedMajor] }) : s
-                  );
-                });
-                setTasks(
-                  (prev) => prev.map(
-                    (t) => t.majorItem === mInfo.majorName ? __spreadProps(__spreadValues({}, t), { designStage: stageObj.stage, department: dept }) : t
-                  )
-                );
-                showToast(`\u5DF2\u5C07\u9805\u76EE\u300C${mInfo.majorName}\u300D\u79FB\u81F3\u300C${stageObj.stage}\u300D`);
-                return;
-              }
-              if (draggingTaskInfo) {
-                const tInfo = draggingTaskInfo;
-                setDragOverMajorKey(null);
-                setDraggingTaskInfo(null);
-                if (tInfo.fromStage === stageObj.stage && tInfo.fromDept === dept)
-                  return;
-                const fallbackMajorObj = stageObj.majors[0];
-                const fallbackMajor = (fallbackMajorObj == null ? void 0 : fallbackMajorObj.name) || tInfo.fromMajor;
-                const fallbackSub = ((_a = fallbackMajorObj == null ? void 0 : fallbackMajorObj.subItems) == null ? void 0 : _a[0]) || "";
-                saveTask(tInfo.id, {
-                  designStage: stageObj.stage,
-                  majorItem: fallbackMajor,
-                  subItem: fallbackSub,
-                  department: dept
-                });
-                showToast(`\u5DF2\u5C07\u4EFB\u52D9\u300C${tInfo.name}\u300D\u79FB\u81F3\u300C${stageObj.stage}\u300D(${dept})`);
-                return;
-              }
-              if (!draggingSubInfo)
-                return;
-              const src = draggingSubInfo;
-              setDragOverMajorKey(null);
-              setDraggingSubInfo(null);
-              if (src.stage === stageObj.stage)
-                return;
-              setStageStructure(
-                (prev) => prev.map((s) => {
-                  let nextMajors = s.majors;
-                  if (s.stage === src.stage) {
-                    nextMajors = nextMajors.map(
-                      (m) => m.id === src.majorId ? __spreadProps(__spreadValues({}, m), {
-                        subItems: (m.subItems || []).filter((x) => x !== src.subItem)
-                      }) : m
-                    );
-                  }
-                  if (s.stage === stageObj.stage) {
-                    const existingTarget = nextMajors.find((m) => m.name === src.majorName);
-                    if (existingTarget) {
-                      nextMajors = nextMajors.map(
-                        (m) => m.id === existingTarget.id && !(m.subItems || []).includes(src.subItem) ? __spreadProps(__spreadValues({}, m), { subItems: [...m.subItems || [], src.subItem] }) : m
-                      );
-                    } else {
-                      nextMajors = [
-                        ...nextMajors,
-                        {
-                          id: `m_${Date.now()}`,
-                          name: src.majorName,
-                          subItems: [src.subItem]
-                        }
-                      ];
-                    }
-                  }
-                  return __spreadProps(__spreadValues({}, s), { majors: nextMajors });
-                })
-              );
-              setTasks(
-                (prev) => prev.map(
-                  (t) => t.majorItem === src.majorName && t.subItem === src.subItem ? __spreadProps(__spreadValues({}, t), { designStage: stageObj.stage, department: dept }) : t
-                )
-              );
-              showToast(`\u5DF2\u5C07\u300C${src.subItem}\u300D\u79FB\u52D5\u81F3\u300C${stageObj.stage}\u300D(${dept})`);
-            },
-            className: `flex-1 min-w-[210px] border-r border-slate-200 last:border-r-0 p-2 space-y-1.5 transition ${dragOverMajorKey === `${dept}__STAGE__${stageObj.stage}` ? "bg-emerald-50/70 ring-2 ring-inset ring-dashed ring-[#1E3F35]" : ""}`
-          },
-          deptMajors.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "h-full min-h-[28px] flex items-center justify-center text-[10px] text-slate-300 select-none" }, dragOverMajorKey === `${dept}__STAGE__${stageObj.stage}` ? "\u653E\u958B\u79FB\u81F3\u6B64\u968E\u6BB5" : "\u2014") : deptMajors.map((major) => {
-            const majorTasks = deptStageTasks.filter((t) => t.majorItem === major.name);
-            const subItems = major.subItems || [];
-            const subKeys = subItems.length > 0 ? subItems : ["\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09"];
-            const visibleSubs = subKeys;
-            return /* @__PURE__ */ import_react3.default.createElement("div", { key: major.id, className: "space-y-1" }, /* @__PURE__ */ import_react3.default.createElement(
-              "div",
-              {
-                draggable: true,
-                onDragStart: (e) => {
-                  e.stopPropagation();
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("text/plain", major.name);
-                  setDraggingMajorInfo({
-                    stage: stageObj.stage,
-                    majorId: major.id,
-                    majorName: major.name,
-                    dept
-                  });
-                },
-                onDragEnd: () => {
-                  setDraggingMajorInfo(null);
-                  setDragOverMajorKey(null);
-                },
-                onDragOver: (e) => {
-                  if (!draggingSubInfo && !draggingTaskInfo)
-                    return;
-                  e.preventDefault();
-                  if (e.dataTransfer)
-                    e.dataTransfer.dropEffect = "move";
-                  setDragOverMajorKey(`${dept}__${major.id}`);
-                },
-                onDragLeave: () => {
-                  if (dragOverMajorKey === `${dept}__${major.id}`) {
-                    setDragOverMajorKey(null);
-                  }
-                },
-                onDrop: (e) => {
-                  var _a;
-                  if (draggingTaskInfo) {
-                    const tInfo = draggingTaskInfo;
-                    setDragOverMajorKey(null);
-                    setDraggingTaskInfo(null);
-                    const nextSub = ((_a = major.subItems) == null ? void 0 : _a[0]) || "";
-                    saveTask(tInfo.id, {
-                      designStage: stageObj.stage,
-                      majorItem: major.name,
-                      subItem: nextSub,
-                      department: dept
                     });
-                    showToast(`\u5DF2\u5C07\u4EFB\u52D9\u300C${tInfo.name}\u300D\u79FB\u81F3\u300C${major.name}\u300D`);
-                    return;
-                  }
-                  if (!draggingSubInfo)
-                    return;
-                  const src = draggingSubInfo;
-                  setDragOverMajorKey(null);
-                  setDraggingSubInfo(null);
-                  if (src.majorId === major.id)
-                    return;
-                  setStageStructure(
-                    (prev) => prev.map((s) => {
-                      let nextMajors = s.majors;
-                      if (s.stage === src.stage) {
-                        nextMajors = nextMajors.map(
-                          (m) => m.id === src.majorId ? __spreadProps(__spreadValues({}, m), { subItems: (m.subItems || []).filter((x) => x !== src.subItem) }) : m
-                        );
-                      }
-                      if (s.stage === stageObj.stage) {
-                        nextMajors = nextMajors.map(
-                          (m) => m.id === major.id && !(m.subItems || []).includes(src.subItem) ? __spreadProps(__spreadValues({}, m), { subItems: [...m.subItems || [], src.subItem] }) : m
-                        );
-                      }
-                      return __spreadProps(__spreadValues({}, s), { majors: nextMajors });
-                    })
-                  );
+                    if (!movedMajor)
+                      return prev;
+                    return removed.map(
+                      (s) => s.stage === stageObj.stage ? __spreadProps(__spreadValues({}, s), { majors: [...s.majors, movedMajor] }) : s
+                    );
+                  });
                   setTasks(
                     (prev) => prev.map(
-                      (t) => t.majorItem === src.majorName && t.subItem === src.subItem ? __spreadProps(__spreadValues({}, t), { designStage: stageObj.stage, majorItem: major.name }) : t
+                      (t) => t.majorItem === mInfo.majorName ? __spreadProps(__spreadValues({}, t), { designStage: stageObj.stage, department: dept }) : t
                     )
                   );
-                  showToast(`\u5DF2\u5C07\u300C${src.subItem}\u300D\u79FB\u52D5\u81F3\u300C${major.name}\u300D`);
-                },
-                onContextMenu: (e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setDeptContextMenu({
-                    x: Math.min(e.clientX, window.innerWidth - 210),
-                    y: Math.min(e.clientY, window.innerHeight - 190),
-                    dept,
-                    stage: stageObj.stage,
-                    majorId: major.id,
-                    majorName: major.name,
-                    subItem: ""
-                  });
-                },
-                className: `flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-grab active:cursor-grabbing transition ${(draggingMajorInfo == null ? void 0 : draggingMajorInfo.majorId) === major.id ? "opacity-40" : ""} ${dragOverMajorKey === `${dept}__${major.id}` ? "bg-emerald-50 ring-2 ring-[#1E3F35]/50" : ""}`,
-                title: "\u6309\u4F4F\u53EF\u62D6\u66F3\u81F3\u5176\u4ED6\u968E\u6BB5 \u2022 \u53F3\u9375\u6539\u540D\u3001\u522A\u9664\u3001\u65B0\u589E\u9805\u76EE\u6216\u6307\u6D3E\u4EFB\u52D9"
-              },
-              /* @__PURE__ */ import_react3.default.createElement(
-                "span",
-                {
-                  className: `w-2 h-2 rounded-full shrink-0 ${getGroupLightClass(majorTasks)}`,
-                  title: "\u5927\u9805\u72C0\u614B\u71C8\u865F"
+                  showToast(`\u5DF2\u5C07\u9805\u76EE\u300C${mInfo.majorName}\u300D\u79FB\u81F3\u300C${stageObj.stage}\u300D`);
+                  return;
                 }
-              ),
-              /* @__PURE__ */ import_react3.default.createElement("span", { className: "truncate flex-1" }, major.name),
-              /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-0.5 shrink-0 opacity-70 hover:opacity-100" }, /* @__PURE__ */ import_react3.default.createElement(
-                "button",
+                if (draggingTaskInfo) {
+                  const tInfo = draggingTaskInfo;
+                  setDragOverMajorKey(null);
+                  setDraggingTaskInfo(null);
+                  const targetMajorObj = stageObj.majors[0];
+                  const fallbackMajor = (targetMajorObj == null ? void 0 : targetMajorObj.name) || tInfo.fromMajor;
+                  const fallbackSub = ((_a = targetMajorObj == null ? void 0 : targetMajorObj.subItems) == null ? void 0 : _a[0]) || "";
+                  saveTask(tInfo.id, {
+                    designStage: stageObj.stage,
+                    majorItem: fallbackMajor,
+                    subItem: fallbackSub,
+                    department: dept
+                  });
+                  showToast(`\u5DF2\u5C07\u4EFB\u52D9\u300C${tInfo.name}\u300D\u79FB\u81F3\u300C${stageObj.stage}\u300D(${dept})`);
+                  return;
+                }
+                if (!draggingSubInfo)
+                  return;
+                const src = draggingSubInfo;
+                setDragOverMajorKey(null);
+                setDraggingSubInfo(null);
+                if (src.stage === stageObj.stage)
+                  return;
+                setStageStructure(
+                  (prev) => prev.map((s) => {
+                    let nextMajors = s.majors;
+                    if (s.stage === src.stage) {
+                      nextMajors = nextMajors.map(
+                        (m) => m.id === src.majorId ? __spreadProps(__spreadValues({}, m), {
+                          subItems: (m.subItems || []).filter((x) => x !== src.subItem)
+                        }) : m
+                      );
+                    }
+                    if (s.stage === stageObj.stage) {
+                      const exists = nextMajors.find((m) => m.name === src.majorName);
+                      if (exists) {
+                        nextMajors = nextMajors.map(
+                          (m) => m.id === exists.id && !(m.subItems || []).includes(src.subItem) ? __spreadProps(__spreadValues({}, m), { subItems: [...m.subItems || [], src.subItem] }) : m
+                        );
+                      } else {
+                        nextMajors = [
+                          ...nextMajors,
+                          {
+                            id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                            name: src.majorName,
+                            subItems: [src.subItem]
+                          }
+                        ];
+                      }
+                    }
+                    return __spreadProps(__spreadValues({}, s), { majors: nextMajors });
+                  })
+                );
+                setTasks(
+                  (prev) => prev.map(
+                    (t) => t.majorItem === src.majorName && t.subItem === src.subItem ? __spreadProps(__spreadValues({}, t), { designStage: stageObj.stage, department: dept }) : t
+                  )
+                );
+                showToast(`\u5DF2\u5C07\u300C${src.subItem}\u300D\u79FB\u52D5\u81F3\u300C${stageObj.stage}\u300D`);
+              },
+              className: `flex-1 min-w-[210px] p-2 border-r border-slate-200 last:border-r-0 space-y-2.5 transition ${dragOverMajorKey === `${dept}__STAGE__${stageObj.stage}` ? "bg-emerald-50/70 ring-2 ring-inset ring-[#1E3F35]/40" : ""}`
+            },
+            deptMajors.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "h-full min-h-[44px] flex items-center justify-center text-[11px] text-slate-300" }, dragOverMajorKey === `${dept}__STAGE__${stageObj.stage}` ? "\u653E\u958B\u79FB\u81F3\u6B64\u968E\u6BB5" : "\u2014") : deptMajors.map((major) => {
+              const majorTasks = deptStageTasks.filter((t) => t.majorItem === major.name);
+              const subKeys = major.subItems && major.subItems.length > 0 ? major.subItems : ["\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09"];
+              const visibleSubs = subKeys;
+              return /* @__PURE__ */ import_react3.default.createElement("div", { key: major.id, className: "space-y-1" }, /* @__PURE__ */ import_react3.default.createElement(
+                "div",
                 {
-                  type: "button",
-                  onClick: (e) => {
+                  draggable: true,
+                  onDragStart: (e) => {
                     e.stopPropagation();
-                    setQuickRenameMajorModal({
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", major.id);
+                    setDraggingMajorInfo({
                       stage: stageObj.stage,
                       majorId: major.id,
                       majorName: major.name
                     });
-                    setQuickRenameMajorText(major.name);
-                  },
-                  className: "p-0.5 text-slate-400 hover:text-[#1E3F35] hover:bg-emerald-50 rounded",
-                  title: "\u7DE8\u8F2F\u9805\u76EE\u540D\u7A31"
-                },
-                /* @__PURE__ */ import_react3.default.createElement(Pencil, { className: "w-3 h-3" })
-              ), /* @__PURE__ */ import_react3.default.createElement(
-                "button",
-                {
-                  type: "button",
-                  onClick: (e) => {
-                    e.stopPropagation();
-                    handleDeleteMajor(stageObj.stage, major.id, major.name);
-                  },
-                  className: "p-0.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded",
-                  title: "\u522A\u9664\u6B64\u9805\u76EE"
-                },
-                /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-3 h-3" })
-              ))
-            ), /* @__PURE__ */ import_react3.default.createElement("div", { className: "pl-2 space-y-1" }, visibleSubs.map((sub) => {
-              const key = `${dept}__${stageObj.stage}__${major.name}__${sub}`;
-              const isExpanded = !!expandedDeptItems[key];
-              const itemTasks = sub === "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? majorTasks.filter((t) => !t.subItem) : majorTasks.filter((t) => t.subItem === sub);
-              return /* @__PURE__ */ import_react3.default.createElement("div", { key: sub, className: "space-y-1" }, /* @__PURE__ */ import_react3.default.createElement(
-                "div",
-                {
-                  role: "button",
-                  tabIndex: 0,
-                  draggable: sub !== "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09",
-                  onDragStart: (e) => {
-                    if (sub === "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09")
-                      return;
-                    e.stopPropagation();
-                    e.dataTransfer.effectAllowed = "move";
-                    e.dataTransfer.setData("text/plain", sub);
-                    setDraggingSubInfo({
-                      stage: stageObj.stage,
-                      majorId: major.id,
-                      majorName: major.name,
-                      subItem: sub
-                    });
                   },
                   onDragEnd: () => {
-                    setDraggingSubInfo(null);
+                    setDraggingMajorInfo(null);
                     setDragOverMajorKey(null);
                   },
-                  onClick: () => toggleDeptItem(key),
-                  onKeyDown: (e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      toggleDeptItem(key);
+                  onDragOver: (e) => {
+                    if (!draggingSubInfo && !draggingTaskInfo)
+                      return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (e.dataTransfer)
+                      e.dataTransfer.dropEffect = "move";
+                    setDragOverMajorKey(`${dept}__${major.id}`);
+                  },
+                  onDragLeave: (e) => {
+                    e.stopPropagation();
+                    if (dragOverMajorKey === `${dept}__${major.id}`) {
+                      setDragOverMajorKey(null);
                     }
+                  },
+                  onDrop: (e) => {
+                    if (draggingTaskInfo) {
+                      e.stopPropagation();
+                      const tInfo = draggingTaskInfo;
+                      setDragOverMajorKey(null);
+                      setDraggingTaskInfo(null);
+                      saveTask(tInfo.id, {
+                        designStage: stageObj.stage,
+                        majorItem: major.name,
+                        subItem: major.subItems && major.subItems[0] || "",
+                        department: dept
+                      });
+                      showToast(`\u5DF2\u5C07\u4EFB\u52D9\u300C${tInfo.name}\u300D\u79FB\u81F3\u300C${major.name}\u300D`);
+                      return;
+                    }
+                    if (!draggingSubInfo)
+                      return;
+                    e.stopPropagation();
+                    const src = draggingSubInfo;
+                    setDragOverMajorKey(null);
+                    setDraggingSubInfo(null);
+                    if (src.stage === stageObj.stage && src.majorId === major.id)
+                      return;
+                    setStageStructure(
+                      (prev) => prev.map((s) => {
+                        let nextMajors = s.majors;
+                        if (s.stage === src.stage) {
+                          nextMajors = nextMajors.map(
+                            (m) => m.id === src.majorId ? __spreadProps(__spreadValues({}, m), {
+                              subItems: (m.subItems || []).filter((x) => x !== src.subItem)
+                            }) : m
+                          );
+                        }
+                        if (s.stage === stageObj.stage) {
+                          nextMajors = nextMajors.map(
+                            (m) => m.id === major.id && !(m.subItems || []).includes(src.subItem) ? __spreadProps(__spreadValues({}, m), { subItems: [...m.subItems || [], src.subItem] }) : m
+                          );
+                        }
+                        return __spreadProps(__spreadValues({}, s), { majors: nextMajors });
+                      })
+                    );
+                    setTasks(
+                      (prev) => prev.map(
+                        (t) => t.majorItem === src.majorName && t.subItem === src.subItem ? __spreadProps(__spreadValues({}, t), { designStage: stageObj.stage, majorItem: major.name }) : t
+                      )
+                    );
+                    showToast(`\u5DF2\u5C07\u300C${src.subItem}\u300D\u79FB\u52D5\u81F3\u300C${major.name}\u300D`);
                   },
                   onContextMenu: (e) => {
                     e.preventDefault();
                     e.stopPropagation();
                     setDeptContextMenu({
                       x: Math.min(e.clientX, window.innerWidth - 210),
-                      y: Math.min(e.clientY, window.innerHeight - 220),
+                      y: Math.min(e.clientY, window.innerHeight - 190),
                       dept,
                       stage: stageObj.stage,
                       majorId: major.id,
                       majorName: major.name,
-                      subItem: sub === "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? "" : sub
+                      subItem: ""
                     });
                   },
-                  className: `w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg border text-left transition cursor-pointer ${sub !== "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? "cursor-grab active:cursor-grabbing" : ""} ${(draggingSubInfo == null ? void 0 : draggingSubInfo.subItem) === sub && (draggingSubInfo == null ? void 0 : draggingSubInfo.majorId) === major.id ? "opacity-40 border-dashed border-[#1E3F35]" : isExpanded ? "bg-emerald-50 border-[#1E3F35]/40" : "bg-white border-slate-200 hover:border-[#1E3F35]/40"}`
+                  className: `flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-grab active:cursor-grabbing transition ${(draggingMajorInfo == null ? void 0 : draggingMajorInfo.majorId) === major.id ? "opacity-40" : ""} ${dragOverMajorKey === `${dept}__${major.id}` ? "bg-emerald-50 ring-2 ring-[#1E3F35]/50" : ""}`,
+                  title: "\u6309\u4F4F\u53EF\u62D6\u66F3\u81F3\u5176\u4ED6\u968E\u6BB5 \u2022 \u53F3\u9375\u6539\u540D\u3001\u522A\u9664\u3001\u65B0\u589E\u9805\u76EE\u6216\u6307\u6D3E\u4EFB\u52D9"
                 },
-                /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1.5 min-w-0 flex-1" }, /* @__PURE__ */ import_react3.default.createElement(
+                /* @__PURE__ */ import_react3.default.createElement(
                   "span",
                   {
-                    className: `w-2 h-2 rounded-full shrink-0 ${getGroupLightClass(itemTasks)}`
+                    className: `w-2 h-2 rounded-full shrink-0 ${getGroupLightClass(majorTasks)}`
                   }
-                ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-[11px] font-semibold text-slate-800 truncate" }, sub)),
-                /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-0.5 shrink-0" }, sub !== "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" && /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement(
+                ),
+                /* @__PURE__ */ import_react3.default.createElement("span", { className: "truncate flex-1" }, major.name),
+                /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-0.5 shrink-0" }, /* @__PURE__ */ import_react3.default.createElement(
                   "button",
                   {
                     type: "button",
                     onClick: (e) => {
                       e.stopPropagation();
-                      setQuickRenameSubModal({
+                      setQuickRenameMajorModal({
                         stage: stageObj.stage,
                         majorId: major.id,
-                        majorName: major.name,
-                        subItem: sub
+                        majorName: major.name
                       });
-                      setQuickRenameSubText(sub);
+                      setQuickRenameMajorText(major.name);
                     },
                     className: "p-0.5 text-slate-400 hover:text-[#1E3F35] hover:bg-emerald-100 rounded",
-                    title: "\u91CD\u65B0\u547D\u540D\u7D30\u9805"
+                    title: "\u7DE8\u8F2F\u9805\u76EE\u540D\u7A31"
                   },
                   /* @__PURE__ */ import_react3.default.createElement(Pencil, { className: "w-3 h-3" })
                 ), /* @__PURE__ */ import_react3.default.createElement(
@@ -4016,138 +3997,270 @@
                     type: "button",
                     onClick: (e) => {
                       e.stopPropagation();
-                      setStageStructure(
-                        (prev) => prev.map(
-                          (s) => s.stage === stageObj.stage ? __spreadProps(__spreadValues({}, s), {
-                            majors: s.majors.map(
-                              (m) => m.id === major.id || m.name === major.name ? __spreadProps(__spreadValues({}, m), {
-                                subItems: (m.subItems || []).filter(
-                                  (x) => x !== sub
-                                )
-                              }) : m
-                            )
-                          }) : s
-                        )
-                      );
-                      showToast(`\u5DF2\u522A\u9664\u7D30\u9805\u300C${sub}\u300D`);
+                      handleDeleteMajor(stageObj.stage, major.id, major.name);
                     },
                     className: "p-0.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded",
-                    title: "\u522A\u9664\u6B64\u7D30\u9805"
+                    title: "\u522A\u9664\u6B64\u9805\u76EE"
                   },
                   /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-3 h-3" })
-                )), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-[10px] text-slate-400 shrink-0 pl-0.5" }, isExpanded ? "\u25BE" : "\u25B8"))
-              ), isExpanded && /* @__PURE__ */ import_react3.default.createElement("div", { className: "ml-2 p-2 bg-white border border-slate-200 rounded-lg space-y-2 shadow-sm" }, itemTasks.map((t) => {
-                const stStyle = getStatusStyle(t.status);
-                return /* @__PURE__ */ import_react3.default.createElement(
+                ))
+              ), /* @__PURE__ */ import_react3.default.createElement("div", { className: "pl-2 space-y-1" }, visibleSubs.map((sub) => {
+                const key = `${dept}__${stageObj.stage}__${major.name}__${sub}`;
+                const isExpanded = !!expandedDeptItems[key];
+                const itemTasks = sub === "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? majorTasks.filter((t) => !t.subItem) : majorTasks.filter((t) => t.subItem === sub);
+                return /* @__PURE__ */ import_react3.default.createElement("div", { key: sub, className: "space-y-1" }, /* @__PURE__ */ import_react3.default.createElement(
                   "div",
                   {
-                    key: t.id,
-                    draggable: true,
+                    role: "button",
+                    tabIndex: 0,
+                    draggable: sub !== "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09",
                     onDragStart: (e) => {
+                      if (sub === "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09")
+                        return;
                       e.stopPropagation();
                       e.dataTransfer.effectAllowed = "move";
-                      e.dataTransfer.setData("text/plain", t.id);
-                      setDraggingTaskInfo({
-                        id: t.id,
-                        name: t.name,
-                        fromStage: t.designStage,
-                        fromMajor: t.majorItem,
-                        fromDept: t.department || "\u958B\u767C\u8655"
+                      e.dataTransfer.setData("text/plain", sub);
+                      setDraggingSubInfo({
+                        stage: stageObj.stage,
+                        majorId: major.id,
+                        majorName: major.name,
+                        subItem: sub
                       });
                     },
                     onDragEnd: () => {
-                      setDraggingTaskInfo(null);
+                      setDraggingSubInfo(null);
                       setDragOverMajorKey(null);
                     },
-                    className: `p-1.5 rounded-md bg-slate-50 border space-y-1 cursor-grab active:cursor-grabbing transition ${(draggingTaskInfo == null ? void 0 : draggingTaskInfo.id) === t.id ? "opacity-40 border-dashed border-[#1E3F35]" : "border-slate-200 hover:border-[#1E3F35]/50"}`,
-                    title: "\u6309\u4F4F\u53EF\u62D6\u66F3\u81F3\u540C\u90E8\u9580\u5176\u4ED6\u968E\u6BB5\u6216\u5927\u9805"
+                    onClick: () => toggleDeptItem(key),
+                    onKeyDown: (e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        toggleDeptItem(key);
+                      }
+                    },
+                    onContextMenu: (e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDeptContextMenu({
+                        x: Math.min(e.clientX, window.innerWidth - 210),
+                        y: Math.min(e.clientY, window.innerHeight - 220),
+                        dept,
+                        stage: stageObj.stage,
+                        majorId: major.id,
+                        majorName: major.name,
+                        subItem: sub === "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? "" : sub
+                      });
+                    },
+                    className: `w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg border text-left transition cursor-pointer ${sub !== "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? "cursor-grab active:cursor-grabbing" : ""} ${(draggingSubInfo == null ? void 0 : draggingSubInfo.subItem) === sub && (draggingSubInfo == null ? void 0 : draggingSubInfo.majorId) === major.id ? "opacity-40 border-dashed border-[#1E3F35]" : isExpanded ? "bg-emerald-50 border-[#1E3F35]/40" : "bg-white border-slate-200 hover:border-[#1E3F35]/40"}`
                   },
-                  /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1" }, /* @__PURE__ */ import_react3.default.createElement(
+                  /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1.5 min-w-0 flex-1" }, /* @__PURE__ */ import_react3.default.createElement(
                     "span",
                     {
-                      className: `w-2 h-2 rounded-full shrink-0 ${getLightClass(t.status)}`
+                      className: `w-2 h-2 rounded-full shrink-0 ${getGroupLightClass(itemTasks)}`
                     }
-                  ), /* @__PURE__ */ import_react3.default.createElement(
-                    "input",
+                  ), itemTasks.some((t) => t.isKeyMilestone) && /* @__PURE__ */ import_react3.default.createElement(
+                    "span",
                     {
-                      type: "text",
-                      value: t.name,
-                      onChange: (e) => saveTask(t.id, { name: e.target.value }),
-                      className: "flex-1 min-w-0 text-[11px] font-bold text-slate-800 bg-transparent focus:bg-white rounded px-1 outline-none"
-                    }
+                      className: "text-[10px] shrink-0 font-bold",
+                      title: "\u5305\u542B\u95DC\u9375\u7BC0\u9EDE"
+                    },
+                    "\u2605"
+                  ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-[11px] font-semibold text-slate-800 truncate" }, sub)),
+                  /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-0.5 shrink-0" }, sub !== "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" && /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: (e) => {
+                        e.stopPropagation();
+                        setQuickRenameSubModal({
+                          stage: stageObj.stage,
+                          majorId: major.id,
+                          majorName: major.name,
+                          subItem: sub
+                        });
+                        setQuickRenameSubText(sub);
+                      },
+                      className: "p-0.5 text-slate-400 hover:text-[#1E3F35] hover:bg-emerald-100 rounded",
+                      title: "\u91CD\u65B0\u547D\u540D\u7D30\u9805"
+                    },
+                    /* @__PURE__ */ import_react3.default.createElement(Pencil, { className: "w-3 h-3" })
                   ), /* @__PURE__ */ import_react3.default.createElement(
                     "button",
                     {
                       type: "button",
-                      onClick: () => deleteTask(t.id),
-                      className: "shrink-0 p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition",
-                      title: "\u522A\u9664\u6B64\u4EFB\u52D9"
+                      onClick: (e) => {
+                        e.stopPropagation();
+                        setStageStructure(
+                          (prev) => prev.map(
+                            (s) => s.stage === stageObj.stage ? __spreadProps(__spreadValues({}, s), {
+                              majors: s.majors.map(
+                                (m) => m.id === major.id || m.name === major.name ? __spreadProps(__spreadValues({}, m), {
+                                  subItems: (m.subItems || []).filter(
+                                    (x) => x !== sub
+                                  )
+                                }) : m
+                              )
+                            }) : s
+                          )
+                        );
+                        setTasks(
+                          (prev) => prev.filter(
+                            (t) => !(t.designStage === stageObj.stage && t.majorItem === major.name && t.subItem === sub)
+                          )
+                        );
+                        showToast(`\u5DF2\u522A\u9664\u7D30\u9805\u300C${sub}\u300D\u8207\u95DC\u806F\u4EFB\u52D9`);
+                      },
+                      className: "p-0.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded",
+                      title: "\u522A\u9664\u6B64\u7D30\u9805"
                     },
                     /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-3 h-3" })
-                  )),
-                  /* @__PURE__ */ import_react3.default.createElement(
-                    "select",
+                  )), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-[10px] text-slate-400 shrink-0 pl-0.5" }, isExpanded ? "\u25BE" : "\u25B8"))
+                ), isExpanded && /* @__PURE__ */ import_react3.default.createElement("div", { className: "ml-2 p-2 bg-white border border-slate-200 rounded-lg space-y-2 shadow-sm" }, itemTasks.map((t) => {
+                  const stStyle = getStatusStyle(t.status);
+                  const isHighlighted = highlightedTaskId === t.id;
+                  const keyHighlightMap = {
+                    rose: "bg-rose-50 border-rose-400 ring-2 ring-rose-200",
+                    amber: "bg-amber-50 border-amber-400 ring-2 ring-amber-200",
+                    purple: "bg-purple-50 border-purple-400 ring-2 ring-purple-200",
+                    sky: "bg-sky-50 border-sky-400 ring-2 ring-sky-200"
+                  };
+                  return /* @__PURE__ */ import_react3.default.createElement(
+                    "div",
                     {
-                      value: t.status,
-                      onChange: (e) => saveTask(t.id, { status: e.target.value }),
-                      className: `w-full px-1.5 py-0.5 rounded border text-[10px] font-semibold outline-none ${stStyle.bg} ${stStyle.text} ${stStyle.border}`
+                      key: t.id,
+                      draggable: true,
+                      onDragStart: (e) => {
+                        e.stopPropagation();
+                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData("text/plain", t.id);
+                        setDraggingTaskInfo({
+                          id: t.id,
+                          name: t.name,
+                          fromStage: t.designStage,
+                          fromMajor: t.majorItem,
+                          fromDept: t.department || "\u958B\u767C\u8655"
+                        });
+                      },
+                      onDragEnd: () => {
+                        setDraggingTaskInfo(null);
+                        setDragOverMajorKey(null);
+                      },
+                      className: `p-1.5 rounded-md border space-y-1 cursor-grab active:cursor-grabbing transition-all ${(draggingTaskInfo == null ? void 0 : draggingTaskInfo.id) === t.id ? "opacity-40 border-dashed border-[#1E3F35] bg-slate-50" : isHighlighted ? keyHighlightMap[t.milestoneColor || "rose"] || keyHighlightMap.rose : "bg-slate-50 border-slate-200 hover:border-[#1E3F35]/50"}`,
+                      title: "\u6309\u4F4F\u53EF\u62D6\u66F3\u81F3\u540C\u90E8\u9580\u5176\u4ED6\u968E\u6BB5\u6216\u5927\u9805"
                     },
-                    STATUS_OPTIONS.map((s) => /* @__PURE__ */ import_react3.default.createElement("option", { key: s.label, value: s.label }, s.label))
-                  ),
-                  /* @__PURE__ */ import_react3.default.createElement("div", { className: "grid grid-cols-2 gap-1 text-[10px]" }, /* @__PURE__ */ import_react3.default.createElement(
-                    "input",
-                    {
-                      type: "date",
-                      value: t.startDate || "",
-                      onChange: (e) => saveTask(t.id, { startDate: e.target.value }),
-                      className: "w-full px-1 py-0.5 border border-slate-200 rounded bg-white",
-                      title: "\u7ACB\u6848\u65E5\u671F"
-                    }
-                  ), /* @__PURE__ */ import_react3.default.createElement(
-                    "input",
-                    {
-                      type: "date",
-                      value: t.dueDate || "",
-                      onChange: (e) => saveTask(t.id, { dueDate: e.target.value }),
-                      className: "w-full px-1 py-0.5 border border-slate-200 rounded bg-white",
-                      title: "\u7D50\u6848\u65E5\u671F"
-                    }
-                  ))
-                );
-              }), /* @__PURE__ */ import_react3.default.createElement(
-                "button",
-                {
-                  type: "button",
-                  onClick: () => {
-                    const newTask = {
-                      id: `t_${Date.now()}`,
-                      name: sub === "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? major.name : sub,
-                      phaseId: currentProject.id,
-                      designStage: stageObj.stage,
-                      majorItem: major.name,
-                      subItem: sub === "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? "" : sub,
-                      department: dept,
-                      taskType: "\u767C\u5305",
-                      startDate: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
-                      dueDate: new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10),
-                      actualEndDate: "",
-                      durationDays: 14,
-                      status: "\u8655\u7406\u4E2D",
-                      remarks: "",
-                      assignee: assignees[0] || "\u4F0A\u5A77"
-                    };
-                    setTasks((prev) => [...prev, newTask]);
-                    showToast(`\u5DF2\u5728\u300C${sub}\u300D\u65B0\u589E\u4EFB\u52D9`);
+                    /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1" }, /* @__PURE__ */ import_react3.default.createElement(
+                      "span",
+                      {
+                        className: `w-2 h-2 rounded-full shrink-0 ${getLightClass(t.status)}`
+                      }
+                    ), /* @__PURE__ */ import_react3.default.createElement(
+                      "input",
+                      {
+                        type: "text",
+                        value: t.name,
+                        onChange: (e) => saveTask(t.id, { name: e.target.value }),
+                        className: "flex-1 min-w-0 text-[11px] font-bold text-slate-800 bg-transparent focus:bg-white rounded px-1 outline-none"
+                      }
+                    ), /* @__PURE__ */ import_react3.default.createElement(
+                      "button",
+                      {
+                        type: "button",
+                        onClick: () => deleteTask(t.id),
+                        className: "shrink-0 p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition",
+                        title: "\u522A\u9664\u6B64\u4EFB\u52D9"
+                      },
+                      /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-3 h-3" })
+                    )),
+                    /* @__PURE__ */ import_react3.default.createElement(
+                      "select",
+                      {
+                        value: t.status,
+                        onChange: (e) => saveTask(t.id, { status: e.target.value }),
+                        className: `w-full px-1.5 py-0.5 rounded border text-[10px] font-semibold outline-none ${stStyle.bg} ${stStyle.text} ${stStyle.border}`
+                      },
+                      STATUS_OPTIONS.map((s) => /* @__PURE__ */ import_react3.default.createElement("option", { key: s.label, value: s.label }, s.label))
+                    ),
+                    /* @__PURE__ */ import_react3.default.createElement("div", { className: "grid grid-cols-2 gap-1 text-[10px]" }, /* @__PURE__ */ import_react3.default.createElement(
+                      "input",
+                      {
+                        type: "date",
+                        value: t.startDate || "",
+                        onChange: (e) => saveTask(t.id, { startDate: e.target.value }),
+                        className: "w-full px-1 py-0.5 border border-slate-200 rounded bg-white",
+                        title: "\u7ACB\u6848\u65E5\u671F"
+                      }
+                    ), /* @__PURE__ */ import_react3.default.createElement(
+                      "input",
+                      {
+                        type: "date",
+                        value: t.dueDate || "",
+                        onChange: (e) => saveTask(t.id, { dueDate: e.target.value }),
+                        className: "w-full px-1 py-0.5 border border-slate-200 rounded bg-white",
+                        title: "\u7D50\u6848\u65E5\u671F"
+                      }
+                    )),
+                    /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-between gap-1 pt-1 border-t border-slate-200/70" }, /* @__PURE__ */ import_react3.default.createElement(
+                      "button",
+                      {
+                        type: "button",
+                        onClick: () => saveTask(t.id, {
+                          isKeyMilestone: !t.isKeyMilestone,
+                          milestoneColor: t.milestoneColor || "rose"
+                        }),
+                        className: `px-1.5 py-0.5 rounded text-[9px] font-bold border transition ${t.isKeyMilestone ? "bg-amber-100 text-amber-800 border-amber-300" : "bg-white text-slate-500 border-slate-200 hover:border-slate-300"}`
+                      },
+                      t.isKeyMilestone ? "\u2605 \u95DC\u9375\u7BC0\u9EDE" : "\u2606 \u8A2D\u70BA\u95DC\u9375"
+                    ), t.isKeyMilestone && /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1" }, [
+                      { key: "rose", cls: "bg-rose-500" },
+                      { key: "amber", cls: "bg-amber-500" },
+                      { key: "purple", cls: "bg-purple-500" },
+                      { key: "sky", cls: "bg-sky-500" }
+                    ].map((opt) => /* @__PURE__ */ import_react3.default.createElement(
+                      "button",
+                      {
+                        key: opt.key,
+                        type: "button",
+                        onClick: () => saveTask(t.id, { milestoneColor: opt.key }),
+                        className: `w-3 h-3 rounded-full ${opt.cls} transition ${(t.milestoneColor || "rose") === opt.key ? "ring-2 ring-offset-1 ring-slate-600 scale-110" : "opacity-55 hover:opacity-100"}`,
+                        title: "\u5207\u63DB\u95DC\u9375\u7BC0\u9EDE\u984F\u8272"
+                      }
+                    ))))
+                  );
+                }), /* @__PURE__ */ import_react3.default.createElement(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => {
+                      const newTask = {
+                        id: `t_${Date.now()}`,
+                        name: sub === "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? major.name : sub,
+                        phaseId: currentProject.id,
+                        designStage: stageObj.stage,
+                        majorItem: major.name,
+                        subItem: sub === "\uFF08\u672A\u6307\u5B9A\u7D30\u9805\uFF09" ? "" : sub,
+                        department: dept,
+                        taskType: "\u767C\u5305",
+                        startDate: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+                        dueDate: new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10),
+                        actualEndDate: "",
+                        durationDays: 14,
+                        status: "\u8655\u7406\u4E2D",
+                        remarks: "",
+                        assignee: assignees[0] || "\u4F0A\u5A77"
+                      };
+                      setTasks((prev) => [...prev, newTask]);
+                      showToast(`\u5DF2\u5728\u300C${sub}\u300D\u65B0\u589E\u4EFB\u52D9`);
+                    },
+                    className: "w-full py-1 text-[10px] font-semibold text-[#1E3F35] bg-emerald-50 hover:bg-emerald-100 rounded border border-[#1E3F35]/20 flex items-center justify-center gap-1"
                   },
-                  className: "w-full py-1 text-[10px] font-semibold text-[#1E3F35] bg-emerald-50 hover:bg-emerald-100 rounded border border-[#1E3F35]/20 flex items-center justify-center gap-1"
-                },
-                /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3 h-3" }),
-                "\u65B0\u589E\u4EFB\u52D9"
-              )));
-            })));
-          })
-        );
-      })))));
+                  /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3 h-3" }),
+                  "\u65B0\u589E\u4EFB\u52D9"
+                )));
+              })));
+            })
+          );
+        }));
+      })));
     })())) : projectViewMode === "grasshopper" ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-3" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm flex flex-wrap items-center justify-between gap-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-xs text-slate-600 flex flex-wrap items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "font-bold text-[#1E3F35] flex items-center gap-1" }, /* @__PURE__ */ import_react3.default.createElement(Sparkles, { className: "w-3.5 h-3.5" }), "Grasshopper \u7BC0\u9EDE\u95DC\u806F\u6A21\u5F0F\uFF1A"), /* @__PURE__ */ import_react3.default.createElement("span", null, "\u62D6\u66F3\u5361\u7247\u53EF\u81EA\u7531\u64FA\u653E\u4F4D\u7F6E \u2022 \u5F9E\u53F3\u5074\u5713\u9EDE\u62C9\u7DDA\u81F3\u53E6\u4E00\u9846\u5DE6\u5074\u5713\u9EDE\u5EFA\u7ACB\u524D\u7F6E\u95DC\u4FC2 \u2022 \u9EDE\u64CA\u66F2\u7DDA\u53EF\u522A\u9664\u9023\u7DDA")), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-[11px] text-slate-400" }, "\u5171 ", ghEdges.length, " \u689D\u95DC\u806F\u7DDA"), /* @__PURE__ */ import_react3.default.createElement(
       "button",
       {
@@ -4385,22 +4498,7 @@
           /* @__PURE__ */ import_react3.default.createElement("span", { className: "truncate" }, t.name)
         )
       );
-    }), ganttToday && /* @__PURE__ */ import_react3.default.createElement(
-      "div",
-      {
-        "data-today-line": "1",
-        className: "absolute top-0 bottom-0 z-10 pointer-events-none",
-        style: { left: ganttToday.left, width: 0, borderLeft: "2px dashed #f43f5e" },
-        title: "今日 " + ganttToday.label
-      },
-      /* @__PURE__ */ import_react3.default.createElement(
-        "span",
-        {
-          className: "absolute top-1 left-0 -translate-x-1/2 bg-rose-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow-sm whitespace-nowrap leading-tight z-10"
-        },
-        "今日 " + ganttToday.label
-      )
-    ))))))), showAddProjectModal && /* @__PURE__ */ import_react3.default.createElement("div", { className: "fixed inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center z-50 p-4" }, /* @__PURE__ */ import_react3.default.createElement(
+    }))))))), showAddProjectModal && /* @__PURE__ */ import_react3.default.createElement("div", { className: "fixed inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center z-50 p-4" }, /* @__PURE__ */ import_react3.default.createElement(
       "form",
       {
         onSubmit: handleAddProject,
