@@ -1466,6 +1466,7 @@
         return INITIAL_STAGE_STRUCTURE;
       }
     });
+    const [newStageName, setNewStageName] = (0, import_react3.useState)("");
     const [newMajorInputs, setNewMajorInputs] = (0, import_react3.useState)({});
     const [newSubInputs, setNewSubInputs] = (0, import_react3.useState)({});
     const [activeTab, setActiveTab] = (0, import_react3.useState)("overview");
@@ -1605,6 +1606,9 @@
       tasks.forEach((t) => t.assignee && set.add(t.assignee));
       return Array.from(set);
     }, [assigneeList, tasks]);
+    const dynamicStageNames = (0, import_react3.useMemo)(() => {
+      return stageStructure.map((s) => s.stage);
+    }, [stageStructure]);
     const dynamicDesignStages = (0, import_react3.useMemo)(() => {
       const map = {};
       stageStructure.forEach((s) => {
@@ -1612,22 +1616,83 @@
       });
       return map;
     }, [stageStructure]);
-    const dynamicAllMajors = (0, import_react3.useMemo)(() => {
-      return stageStructure.flatMap((s) => s.majors.map((m) => ({ stage: s.stage, item: m.name })));
-    }, [stageStructure]);
-    const getSubItemsForMajor = (majorName, stageName = null) => {
-      const targetStages = stageName ? stageStructure.filter((s) => s.stage === stageName) : stageStructure;
-      for (const s of targetStages) {
-        const found = s.majors.find((m) => m.name === majorName);
-        if (found)
-          return found.subItems || [];
+    const getMajorsForStage = (stageName) => {
+      if (!stageName || stageName === "all") {
+        return stageStructure.flatMap(
+          (s) => s.majors.map((m) => ({ stage: s.stage, item: m.name, subItems: m.subItems || [] }))
+        );
+      }
+      const found = stageStructure.find((s) => s.stage === stageName);
+      if (!found)
+        return [];
+      return found.majors.map((m) => ({ stage: found.stage, item: m.name, subItems: m.subItems || [] }));
+    };
+    const getSubItemsForMajor = (majorName, stageName) => {
+      if (!majorName)
+        return [];
+      if (stageName && stageName !== "all") {
+        const stageObj = stageStructure.find((s) => s.stage === stageName);
+        const majorObj = stageObj == null ? void 0 : stageObj.majors.find((m) => m.name === majorName);
+        if (majorObj)
+          return majorObj.subItems || [];
+      }
+      for (const s of stageStructure) {
+        const majorObj = s.majors.find((m) => m.name === majorName);
+        if (majorObj)
+          return majorObj.subItems || [];
       }
       return [];
     };
-    const getMajorsForStage = (stageName) => {
-      if (!stageName || stageName === "all")
-        return dynamicAllMajors;
-      return (dynamicDesignStages[stageName] || []).map((item) => ({ stage: stageName, item }));
+    const handleAddStage = (position = "end") => {
+      const name = newStageName.trim();
+      if (!name)
+        return showToast("\u8ACB\u8F38\u5165\u968E\u6BB5\u540D\u7A31");
+      if (stageStructure.some((s) => s.stage === name)) {
+        return showToast("\u5DF2\u5B58\u5728\u76F8\u540C\u540D\u7A31\u7684\u968E\u6BB5");
+      }
+      const newStageObj = { stage: name, majors: [] };
+      setStageStructure(
+        (prev) => position === "start" ? [newStageObj, ...prev] : [...prev, newStageObj]
+      );
+      setNewStageName("");
+      showToast(`\u5DF2\u65B0\u589E\u968E\u6BB5\u300C${name}\u300D`);
+    };
+    const handleMoveStage = (idx, dir) => {
+      setStageStructure((prev) => {
+        const target = idx + dir;
+        if (target < 0 || target >= prev.length)
+          return prev;
+        const next = [...prev];
+        [next[idx], next[target]] = [next[target], next[idx]];
+        return next;
+      });
+    };
+    const handleRenameStage = (oldName, nextName) => {
+      const trimmed = nextName.trim();
+      if (!trimmed || trimmed === oldName)
+        return;
+      if (stageStructure.some((s) => s.stage === trimmed)) {
+        return showToast("\u5DF2\u5B58\u5728\u76F8\u540C\u540D\u7A31\u7684\u968E\u6BB5");
+      }
+      setStageStructure(
+        (prev) => prev.map((s) => s.stage === oldName ? __spreadProps(__spreadValues({}, s), { stage: trimmed }) : s)
+      );
+      setTasks(
+        (prev) => prev.map((t) => t.designStage === oldName ? __spreadProps(__spreadValues({}, t), { designStage: trimmed }) : t)
+      );
+      if (newDesignStage === oldName)
+        setNewDesignStage(trimmed);
+      if (filterStage === oldName)
+        setFilterStage(trimmed);
+    };
+    const handleDeleteStage = (stageName) => {
+      if (stageStructure.length <= 1) {
+        return showToast("\u7CFB\u7D71\u81F3\u5C11\u9700\u4FDD\u7559\u4E00\u500B\u968E\u6BB5");
+      }
+      setStageStructure((prev) => prev.filter((s) => s.stage !== stageName));
+      if (filterStage === stageName)
+        setFilterStage("all");
+      showToast(`\u5DF2\u522A\u9664\u968E\u6BB5\u300C${stageName}\u300D`);
     };
     const handleAddMajor = (stageName) => {
       const name = (newMajorInputs[stageName] || "").trim();
@@ -2000,7 +2065,7 @@
             },
             className: `w-full px-2 py-0.5 rounded-full border text-[11px] font-semibold outline-none ${STAGE_BADGE_MAP[task.designStage] || STAGE_BADGE_MAP["\u898F\u5283\u8A2D\u8A08"]}`
           },
-          Object.keys(DESIGN_STAGES).map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
+          dynamicStageNames.map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
         )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
           "select",
           {
@@ -2190,13 +2255,77 @@
       },
       /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" }),
       "\u65B0\u589E\u5C08\u6848"
-    )), /* @__PURE__ */ import_react3.default.createElement("main", { className: "flex-1 p-4 space-y-4 max-w-[1600px] w-full mx-auto" }, activeTab === "structure" && /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2 text-sm font-bold text-[#1E3F35]" }, /* @__PURE__ */ import_react3.default.createElement(ListTree, { className: "w-4 h-4" }), "\u5EFA\u7BC9\u8A2D\u8A08\u6D41\u7A0B \u2014 \u5927\u9805 / \u7D30\u9805\u63A7\u7BA1\u8868"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs text-slate-500" }, "\u53EF\u65BC\u5404\u5927\u9805\u5F8C\u65B0\u589E\u7D30\u9805\uFF0C\u4E26\u4F7F\u7528\u4E0A\u4E0B\u7BAD\u982D\u8ABF\u6574\u5927\u9805\u8207\u7D30\u9805\u4F4D\u7F6E\u9806\u5E8F\uFF08\u5373\u6642\u540C\u6B65\u81F3\u7E3D\u89BD\u4E0B\u62C9\u9078\u55AE\uFF09")), stageStructure.map((stageObj) => /* @__PURE__ */ import_react3.default.createElement("div", { key: stageObj.stage, className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "px-4 py-2.5 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement(
-      "span",
+    )), /* @__PURE__ */ import_react3.default.createElement("main", { className: "flex-1 p-4 space-y-4 max-w-[1600px] w-full mx-auto" }, activeTab === "structure" && /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3" }, /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2 text-sm font-bold text-[#1E3F35]" }, /* @__PURE__ */ import_react3.default.createElement(ListTree, { className: "w-4 h-4" }), "\u5EFA\u7BC9\u8A2D\u8A08\u6D41\u7A0B \u2014 \u968E\u6BB5 / \u5927\u9805 / \u7D30\u9805\u63A7\u7BA1\u8868"), /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-xs text-slate-500 mt-0.5" }, "\u53EF\u65B0\u589E\u3001\u6539\u540D\u3001\u522A\u9664\u968E\u6BB5\uFF08\u5982\u5728\u300C\u8A55\u4F30\u300D\u524D\u52A0\u5165\u300C\u884C\u653F\u300D\uFF09\uFF0C\u4E26\u4F7F\u7528\u4E0A\u4E0B\u7BAD\u982D\u8ABF\u6574\u9806\u5E8F")), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex flex-wrap items-center gap-1.5" }, /* @__PURE__ */ import_react3.default.createElement(
+      "input",
       {
-        className: `px-2.5 py-0.5 rounded-full border text-xs font-bold ${STAGE_BADGE_MAP[stageObj.stage] || "bg-slate-100 text-slate-700 border-slate-200"}`
+        type: "text",
+        value: newStageName,
+        onChange: (e) => setNewStageName(e.target.value),
+        onKeyDown: (e) => e.key === "Enter" && handleAddStage("end"),
+        placeholder: "\u8F38\u5165\u65B0\u968E\u6BB5\u540D\u7A31\uFF08\u5982\uFF1A\u884C\u653F\uFF09",
+        className: "px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white outline-none focus:border-[#1E3F35]"
+      }
+    ), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => handleAddStage("start"),
+        className: "px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-[#1E3F35] border border-[#1E3F35]/30 text-xs font-semibold rounded-lg flex items-center gap-1"
       },
-      stageObj.stage
-    ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs text-slate-500 font-medium" }, "\u5171 ", stageObj.majors.length, " \u500B\u5927\u9805")), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1.5" }, /* @__PURE__ */ import_react3.default.createElement(
+      /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" }),
+      "\u52A0\u5230\u6700\u524D\u9762"
+    ), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => handleAddStage("end"),
+        className: "px-2.5 py-1.5 bg-[#1E3F35] hover:bg-[#163028] text-white text-xs font-semibold rounded-lg flex items-center gap-1"
+      },
+      /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" }),
+      "\u52A0\u5230\u6700\u5F8C\u9762"
+    ))), stageStructure.map((stageObj, stageIdx) => /* @__PURE__ */ import_react3.default.createElement("div", { key: stageObj.stage, className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "px-4 py-2.5 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex flex-col" }, /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => handleMoveStage(stageIdx, -1),
+        disabled: stageIdx === 0,
+        className: "p-0.5 text-slate-400 hover:text-[#1E3F35] disabled:opacity-30",
+        title: "\u968E\u6BB5\u4E0A\u79FB"
+      },
+      /* @__PURE__ */ import_react3.default.createElement(ArrowUp, { className: "w-3.5 h-3.5" })
+    ), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => handleMoveStage(stageIdx, 1),
+        disabled: stageIdx === stageStructure.length - 1,
+        className: "p-0.5 text-slate-400 hover:text-[#1E3F35] disabled:opacity-30",
+        title: "\u968E\u6BB5\u4E0B\u79FB"
+      },
+      /* @__PURE__ */ import_react3.default.createElement(ArrowDown, { className: "w-3.5 h-3.5" })
+    )), /* @__PURE__ */ import_react3.default.createElement(
+      "input",
+      {
+        type: "text",
+        defaultValue: stageObj.stage,
+        onBlur: (e) => handleRenameStage(stageObj.stage, e.target.value),
+        onKeyDown: (e) => {
+          if (e.key === "Enter")
+            e.target.blur();
+        },
+        className: `px-2.5 py-0.5 rounded-full border text-xs font-bold outline-none focus:ring-1 focus:ring-[#1E3F35] w-28 ${STAGE_BADGE_MAP[stageObj.stage] || "bg-slate-100 text-slate-700 border-slate-200"}`,
+        title: "\u76F4\u63A5\u7DE8\u8F2F\u968E\u6BB5\u540D\u7A31\uFF0C\u6309 Enter \u6216\u9EDE\u958B\u5132\u5B58"
+      }
+    ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs text-slate-500 font-medium" }, "\u5171 ", stageObj.majors.length, " \u500B\u5927\u9805"), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => handleDeleteStage(stageObj.stage),
+        className: "p-1 text-slate-400 hover:text-rose-600 rounded",
+        title: "\u522A\u9664\u6B64\u968E\u6BB5"
+      },
+      /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-3.5 h-3.5" })
+    )), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1.5" }, /* @__PURE__ */ import_react3.default.createElement(
       "input",
       {
         type: "text",
@@ -2355,7 +2484,7 @@
           },
           className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
         },
-        Object.keys(DESIGN_STAGES).map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
+        dynamicStageNames.map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
       )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u5927\u9805"), /* @__PURE__ */ import_react3.default.createElement(
         "select",
         {
@@ -2486,7 +2615,7 @@
         className: "text-xs border border-slate-200 rounded-lg px-2 py-1 bg-slate-50"
       },
       /* @__PURE__ */ import_react3.default.createElement("option", { value: "all" }, "\u6240\u6709\u968E\u6BB5"),
-      Object.keys(DESIGN_STAGES).map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
+      dynamicStageNames.map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
     ), /* @__PURE__ */ import_react3.default.createElement(
       "select",
       {
@@ -2675,7 +2804,7 @@
           },
           className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
         },
-        Object.keys(DESIGN_STAGES).map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
+        dynamicStageNames.map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
       )),
       /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-36" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u5927\u9805"), /* @__PURE__ */ import_react3.default.createElement(
         "select",
@@ -2728,7 +2857,7 @@
         /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" }),
         "\u65B0\u589E"
       )
-    ), projectTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 p-12 text-center text-sm text-slate-400 shadow-sm" }, "\u6B64\u5C08\u6848\u8A66\u7B97\u8868\u76EE\u524D\u5C1A\u7121\u8CC7\u6599\uFF0C\u8ACB\u4F7F\u7528\u4E0A\u65B9\u8868\u55AE\u65B0\u589E\u4EFB\u52D9\u3002") : renderSpreadsheetTable(projectTasks, { showProjectCol: false })) : projectViewMode === "swimlane" ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto p-4" }, projectTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "p-10 text-center text-sm text-slate-400" }, "\u6B64\u5C08\u6848\u76EE\u524D\u5C1A\u7121\u4EFB\u52D9\uFF0C\u8ACB\u5148\u5207\u63DB\u81F3\u300C\u7368\u7ACB\u8A66\u7B97\u8868\u300D\u6216\u300C\u5DE5\u4F5C\u7E3D\u89BD\u300D\u65B0\u589E\u5DE5\u4F5C\u3002") : /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-3 min-w-[720px]" }, Object.keys(DESIGN_STAGES).map((stage) => {
+    ), projectTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 p-12 text-center text-sm text-slate-400 shadow-sm" }, "\u6B64\u5C08\u6848\u8A66\u7B97\u8868\u76EE\u524D\u5C1A\u7121\u8CC7\u6599\uFF0C\u8ACB\u4F7F\u7528\u4E0A\u65B9\u8868\u55AE\u65B0\u589E\u4EFB\u52D9\u3002") : renderSpreadsheetTable(projectTasks, { showProjectCol: false })) : projectViewMode === "swimlane" ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto p-4" }, projectTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "p-10 text-center text-sm text-slate-400" }, "\u6B64\u5C08\u6848\u76EE\u524D\u5C1A\u7121\u4EFB\u52D9\uFF0C\u8ACB\u5148\u5207\u63DB\u81F3\u300C\u7368\u7ACB\u8A66\u7B97\u8868\u300D\u6216\u300C\u5DE5\u4F5C\u7E3D\u89BD\u300D\u65B0\u589E\u5DE5\u4F5C\u3002") : /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-3 min-w-[720px]" }, dynamicStageNames.map((stage) => {
       const stageTasks = projectTasks.filter((t) => t.designStage === stage);
       return /* @__PURE__ */ import_react3.default.createElement(
         "div",
@@ -2750,19 +2879,70 @@
             "div",
             {
               key: t.id,
-              onClick: () => jumpToGantt(t),
-              className: "w-60 bg-white border border-slate-200 hover:border-[#1E3F35] rounded-xl p-2.5 shadow-sm cursor-pointer transition space-y-1.5",
-              title: "\u9EDE\u64CA\u8DF3\u8F49\u81F3\u7518\u7279\u5716\u6AA2\u8996"
+              className: "w-64 bg-white border border-slate-200 hover:border-[#1E3F35] rounded-xl p-2.5 shadow-sm transition space-y-1.5"
             },
-            /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-start justify-between gap-2" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs font-bold text-slate-800 line-clamp-2" }, t.name), /* @__PURE__ */ import_react3.default.createElement(
+            /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-start justify-between gap-1.5" }, /* @__PURE__ */ import_react3.default.createElement(
+              "input",
+              {
+                type: "text",
+                value: t.name,
+                onChange: (e) => saveTask(t.id, { name: e.target.value }),
+                className: "flex-1 min-w-0 text-xs font-bold text-slate-800 bg-transparent hover:bg-slate-50 focus:bg-white focus:ring-1 focus:ring-[#1E3F35] rounded px-1 py-0.5 outline-none",
+                title: "\u76F4\u63A5\u7DE8\u8F2F\u4EFB\u52D9\u540D\u7A31"
+              }
+            ), /* @__PURE__ */ import_react3.default.createElement(
+              "button",
+              {
+                type: "button",
+                onClick: () => jumpToGantt(t),
+                className: "shrink-0 p-1 text-slate-400 hover:text-[#1E3F35] hover:bg-emerald-50 rounded",
+                title: "\u8DF3\u8F49\u81F3\u7518\u7279\u5716\u6AA2\u8996"
+              },
+              /* @__PURE__ */ import_react3.default.createElement(SquareChartGantt, { className: "w-3.5 h-3.5" })
+            )),
+            /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-between gap-1.5" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-[11px] text-slate-500 truncate" }, t.majorItem), /* @__PURE__ */ import_react3.default.createElement(
               "span",
               {
                 className: `shrink-0 px-1.5 py-0.5 rounded-full border text-[10px] font-semibold ${stStyle.bg} ${stStyle.text} ${stStyle.border}`
               },
               t.status
             )),
-            /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-[11px] text-slate-500" }, t.majorItem),
-            /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement("span", null, t.startDate, " ~ ", t.dueDate || "\u672A\u5B9A"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "px-1.5 py-0.5 rounded-full bg-lime-100 text-lime-900 font-semibold" }, t.assignee))
+            /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-1 pt-1.5 border-t border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-between gap-1 text-[10px] text-slate-500" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "shrink-0" }, "\u7ACB\u6848"), /* @__PURE__ */ import_react3.default.createElement(
+              "input",
+              {
+                type: "date",
+                value: t.startDate || "",
+                onChange: (e) => {
+                  const nextStart = e.target.value;
+                  const nextDuration = nextStart && t.dueDate ? Math.max(
+                    1,
+                    Math.ceil(
+                      (new Date(t.dueDate) - new Date(nextStart)) / 864e5
+                    )
+                  ) : t.durationDays || 14;
+                  saveTask(t.id, { startDate: nextStart, durationDays: nextDuration });
+                },
+                className: "flex-1 min-w-0 px-1 py-0.5 border border-slate-200 rounded bg-slate-50 focus:bg-white focus:border-[#1E3F35] outline-none text-[10px]"
+              }
+            )), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-between gap-1 text-[10px] text-slate-500" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "shrink-0" }, "\u7D50\u6848"), /* @__PURE__ */ import_react3.default.createElement(
+              "input",
+              {
+                type: "date",
+                value: t.dueDate || "",
+                onChange: (e) => {
+                  const nextDue = e.target.value;
+                  const nextDuration = t.startDate && nextDue ? Math.max(
+                    1,
+                    Math.ceil(
+                      (new Date(nextDue) - new Date(t.startDate)) / 864e5
+                    )
+                  ) : t.durationDays || 14;
+                  saveTask(t.id, { dueDate: nextDue, durationDays: nextDuration });
+                },
+                className: "flex-1 min-w-0 px-1 py-0.5 border border-slate-200 rounded bg-slate-50 focus:bg-white focus:border-[#1E3F35] outline-none text-[10px]"
+              }
+            ))),
+            /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-end pt-0.5" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "px-1.5 py-0.5 rounded-full bg-lime-100 text-lime-900 text-[10px] font-semibold" }, t.assignee))
           );
         }))
       );
