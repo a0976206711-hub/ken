@@ -1615,13 +1615,19 @@
     const dynamicAllMajors = (0, import_react3.useMemo)(() => {
       return stageStructure.flatMap((s) => s.majors.map((m) => ({ stage: s.stage, item: m.name })));
     }, [stageStructure]);
-    const getSubItemsForMajor = (majorName) => {
-      for (const s of stageStructure) {
+    const getSubItemsForMajor = (majorName, stageName = null) => {
+      const targetStages = stageName ? stageStructure.filter((s) => s.stage === stageName) : stageStructure;
+      for (const s of targetStages) {
         const found = s.majors.find((m) => m.name === majorName);
         if (found)
           return found.subItems || [];
       }
       return [];
+    };
+    const getMajorsForStage = (stageName) => {
+      if (!stageName || stageName === "all")
+        return dynamicAllMajors;
+      return (dynamicDesignStages[stageName] || []).map((item) => ({ stage: stageName, item }));
     };
     const handleAddMajor = (stageName) => {
       const name = (newMajorInputs[stageName] || "").trim();
@@ -2001,12 +2007,13 @@
             value: task.majorItem,
             onChange: (e) => saveTask(task.id, {
               majorItem: e.target.value,
-              designStage: getStageFromMajor(e.target.value),
+              designStage: task.designStage || getStageFromMajor(e.target.value),
               subItem: ""
             }),
             className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
           },
-          dynamicAllMajors.map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
+          /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u5927\u9805\uFF09"),
+          getMajorsForStage(task.designStage).map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
         )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
           "select",
           {
@@ -2015,7 +2022,7 @@
             className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
           },
           /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u7D30\u9805\uFF09"),
-          getSubItemsForMajor(task.majorItem).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
+          getSubItemsForMajor(task.majorItem, task.designStage).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
         )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
           "input",
           {
@@ -2342,7 +2349,9 @@
           onChange: (e) => {
             const stage = e.target.value;
             setNewDesignStage(stage);
-            setNewMajorItem(DESIGN_STAGES[stage][0]);
+            const nextMajors = dynamicDesignStages[stage] || [];
+            setNewMajorItem(nextMajors[0] || "");
+            setNewSubItem("");
           },
           className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
         },
@@ -2354,12 +2363,12 @@
           onChange: (e) => {
             const item = e.target.value;
             setNewMajorItem(item);
-            setNewDesignStage(getStageFromMajor(item));
             setNewSubItem("");
           },
           className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
         },
-        Object.entries(dynamicDesignStages).map(([stage, items]) => /* @__PURE__ */ import_react3.default.createElement("optgroup", { key: stage, label: stage }, items.map((item) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))))
+        /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u5927\u9805\uFF09"),
+        getMajorsForStage(newDesignStage).map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
       )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u7D30\u9805"), /* @__PURE__ */ import_react3.default.createElement(
         "select",
         {
@@ -2368,7 +2377,7 @@
           className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
         },
         /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u7D30\u9805\uFF09"),
-        getSubItemsForMajor(newMajorItem).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
+        getSubItemsForMajor(newMajorItem, newDesignStage).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
       )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u985E\u578B"), /* @__PURE__ */ import_react3.default.createElement(
         "select",
         {
@@ -2464,7 +2473,16 @@
       "select",
       {
         value: filterStage,
-        onChange: (e) => setFilterStage(e.target.value),
+        onChange: (e) => {
+          const nextStage = e.target.value;
+          setFilterStage(nextStage);
+          if (nextStage !== "all") {
+            const allowed = dynamicDesignStages[nextStage] || [];
+            if (filterMajor !== "all" && !allowed.includes(filterMajor)) {
+              setFilterMajor("all");
+            }
+          }
+        },
         className: "text-xs border border-slate-200 rounded-lg px-2 py-1 bg-slate-50"
       },
       /* @__PURE__ */ import_react3.default.createElement("option", { value: "all" }, "\u6240\u6709\u968E\u6BB5"),
@@ -2478,13 +2496,14 @@
           setFilterMajor(val);
           if (val !== "all") {
             setNewMajorItem(val);
-            setNewDesignStage(getStageFromMajor(val));
+            setNewDesignStage(filterStage !== "all" ? filterStage : getStageFromMajor(val));
+            setNewSubItem("");
           }
         },
         className: "text-xs border border-slate-200 rounded-lg px-2 py-1 bg-slate-50"
       },
       /* @__PURE__ */ import_react3.default.createElement("option", { value: "all" }, "\u6240\u6709\u5927\u9805"),
-      dynamicAllMajors.map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
+      getMajorsForStage(filterStage).map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
     ), /* @__PURE__ */ import_react3.default.createElement(
       "select",
       {
@@ -2650,7 +2669,9 @@
           onChange: (e) => {
             const stage = e.target.value;
             setNewDesignStage(stage);
-            setNewMajorItem(DESIGN_STAGES[stage][0]);
+            const nextMajors = dynamicDesignStages[stage] || [];
+            setNewMajorItem(nextMajors[0] || "");
+            setNewSubItem("");
           },
           className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
         },
@@ -2663,12 +2684,12 @@
           onChange: (e) => {
             const item = e.target.value;
             setNewMajorItem(item);
-            setNewDesignStage(getStageFromMajor(item));
             setNewSubItem("");
           },
           className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
         },
-        dynamicAllMajors.map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
+        /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u5927\u9805\uFF09"),
+        getMajorsForStage(newDesignStage).map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
       )),
       /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-36" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u7D30\u9805"), /* @__PURE__ */ import_react3.default.createElement(
         "select",
@@ -2678,7 +2699,7 @@
           className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
         },
         /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u7D30\u9805\uFF09"),
-        getSubItemsForMajor(newMajorItem).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
+        getSubItemsForMajor(newMajorItem, newDesignStage).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
       )),
       /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-28" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u72C0\u614B"), /* @__PURE__ */ import_react3.default.createElement(
         "select",
