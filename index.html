@@ -2939,6 +2939,7 @@
       }
     };
     const renderSpreadsheetTable = (rows, { showProjectCol = true } = {}) => {
+      const hasCompletedRow = rows.some((t) => t.status === "已完成");
       const columns = [
         { key: "index", label: "#" },
         { key: "name", label: "\u4EFB\u52D9\u5167\u5BB9" },
@@ -2949,7 +2950,7 @@
         { key: "subItem", label: "\u7D30\u9805" },
         { key: "startDate", label: "\u7ACB\u6848\u65E5\u671F" },
         { key: "dueDate", label: "\u7D50\u6848\u65E5\u671F" },
-        { key: "actualEndDate", label: "\u5BE6\u969B\u7D50\u6848\u65E5\u671F" },
+        ...hasCompletedRow ? [{ key: "actualEndDate", label: "\u5BE6\u969B\u7D50\u6848\u65E5\u671F" }] : [],
         { key: "status", label: "\u72C0\u614B" },
         { key: "remarks", label: "\u8FA6\u6CC1" },
         { key: "assignee", label: "\u7D93\u624B\u4EBA" },
@@ -2960,7 +2961,7 @@
         {
           key: col.key,
           style: { width: colWidths[col.key] },
-          className: "relative px-2.5 py-2.5 text-left border-r border-slate-200 last:border-r-0 select-none"
+          className: "relative px-2.5 py-2.5 text-left border-r border-slate-200 last:border-r-0 select-none" + (col.key === "actualEndDate" ? " whitespace-nowrap" : "")
         },
         col.label,
         /* @__PURE__ */ import_react3.default.createElement(
@@ -3054,15 +3055,18 @@
             },
             className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
           }
-        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+        )), hasCompletedRow && /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, task.status === "已完成" ? /* @__PURE__ */ import_react3.default.createElement(
           "input",
           {
             type: "date",
+            "aria-label": "實際結案日期",
+            title: "實際結案日期",
             value: task.actualEndDate || "",
             onChange: (e) => saveTask(task.id, { actualEndDate: e.target.value }),
-            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
+            className: "w-full px-1 py-1 rounded bg-white border border-emerald-500 text-slate-900 ring-1 ring-emerald-200 focus:ring-2 focus:ring-emerald-400 outline-none text-[11px] font-medium"
           }
-        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
+        ) : /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-slate-300 text-center" }, "—")
+        ), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
           "select",
           {
             value: task.status,
@@ -3636,15 +3640,15 @@
           onChange: (e) => setNewDueDate(e.target.value),
           className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg"
         }
-      )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u5BE6\u969B\u7D50\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement(
+      )), newStatus === "已完成" ? (/* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u5BE6\u969B\u7D50\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement(
         "input",
         {
           type: "date",
           value: newActualEndDate,
           onChange: (e) => setNewActualEndDate(e.target.value),
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg"
+          className: "w-full px-2 py-1.5 text-xs border border-emerald-500 rounded-lg bg-white text-slate-900 ring-1 ring-emerald-200 focus:ring-2 focus:ring-emerald-400 outline-none"
         }
-      )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u72C0\u614B"), /* @__PURE__ */ import_react3.default.createElement(
+      ))) : null, /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u72C0\u614B"), /* @__PURE__ */ import_react3.default.createElement(
         "select",
         {
           value: newStatus,
@@ -3808,13 +3812,13 @@
         className: `bg-white rounded-2xl border shadow-sm overflow-hidden transition ${dragOverProjectId === group.phase.id ? "border-orange-500 ring-2 ring-orange-200" : "border-slate-200"} ${draggedProjectId === group.phase.id ? "opacity-60" : ""}`
       },
       /* @__PURE__ */ import_react3.default.createElement("div", { className: "px-4 py-2.5 bg-slate-100/90 border-b border-slate-200 flex items-center justify-between cursor-grab active:cursor-grabbing select-none" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-slate-400 font-bold tracking-widest text-xs", title: "\u6309\u4F4F\u4E0A\u4E0B\u62D6\u52D5\u8ABF\u6574\u9806\u5E8F" }, "\u22EE\u22EE"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "px-2.5 py-0.5 rounded-full bg-[#1E3F35] text-white text-xs font-bold" }, group.phase.name), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs text-slate-500 font-medium" }, group.tasks.length, " \u9805\u5F85\u8B70")), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-[11px] text-slate-400" }, "\u6309\u4F4F\u6A19\u984C\u5217\u53EF\u4E0A\u4E0B\u62D6\u52D5\u6392\u5E8F")),
-      /* @__PURE__ */ import_react3.default.createElement("div", { className: "overflow-x-auto" }, /* @__PURE__ */ import_react3.default.createElement("table", { className: "w-full text-xs border-collapse" }, /* @__PURE__ */ import_react3.default.createElement("thead", null, /* @__PURE__ */ import_react3.default.createElement("tr", { className: "bg-slate-50 border-b border-slate-200 text-slate-600" }, /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u968E\u6BB5 / \u5927\u9805"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u4EFB\u52D9\u5167\u5BB9"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u7ACB\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u7D50\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u5BE6\u969B\u7D50\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u8FA6\u6CC1 / \u6703\u8B70\u6C7A\u8B70"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u72C0\u614B\u8ABF\u6574"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u7D93\u624B\u4EBA"))), /* @__PURE__ */ import_react3.default.createElement("tbody", null, group.tasks.map((task) => /* @__PURE__ */ import_react3.default.createElement("tr", { key: task.id, className: "border-b border-slate-100 last:border-b-0 hover:bg-orange-50/20" }, /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2" }, /* @__PURE__ */ import_react3.default.createElement(
+      /* @__PURE__ */ import_react3.default.createElement("div", { className: "overflow-x-auto" }, /* @__PURE__ */ import_react3.default.createElement("table", { className: "w-full text-xs border-collapse" }, /* @__PURE__ */ import_react3.default.createElement("thead", null, /* @__PURE__ */ import_react3.default.createElement("tr", { className: "bg-slate-50 border-b border-slate-200 text-slate-600" }, /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u968E\u6BB5 / \u5927\u9805"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u4EFB\u52D9\u5167\u5BB9"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u7ACB\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u7D50\u6848\u65E5\u671F"), (group.tasks.some((t) => t.status === "已完成") ? /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left whitespace-nowrap" }, "實際結案日期") : null), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u8FA6\u6CC1 / \u6703\u8B70\u6C7A\u8B70"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u72C0\u614B\u8ABF\u6574"), /* @__PURE__ */ import_react3.default.createElement("th", { className: "px-3 py-2 text-left" }, "\u7D93\u624B\u4EBA"))), /* @__PURE__ */ import_react3.default.createElement("tbody", null, group.tasks.map((task) => /* @__PURE__ */ import_react3.default.createElement("tr", { key: task.id, className: "border-b border-slate-100 last:border-b-0 hover:bg-orange-50/20" }, /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2" }, /* @__PURE__ */ import_react3.default.createElement(
         "span",
         {
           className: `inline-block px-2 py-0.5 rounded-full border text-[10px] font-semibold mr-1 ${STAGE_BADGE_MAP[task.designStage] || STAGE_BADGE_MAP["\u898F\u5283\u8A2D\u8A08"]}`
         },
         task.designStage
-      ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-slate-500" }, task.majorItem)), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 font-medium text-slate-900" }, task.name), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 text-slate-500" }, task.startDate), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 text-slate-500" }, task.dueDate || "-"), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 text-slate-500" }, task.actualEndDate || "-"), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 min-w-[240px]" }, /* @__PURE__ */ import_react3.default.createElement(
+      ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-slate-500" }, task.majorItem)), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 font-medium text-slate-900" }, task.name), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 text-slate-500" }, task.startDate), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 text-slate-500" }, task.dueDate || "-"), (group.tasks.some((t) => t.status === "已完成") ? /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 text-slate-500" }, task.status === "已完成" ? /* @__PURE__ */ import_react3.default.createElement("input", { type: "date", "aria-label": "實際結案日期", title: "實際結案日期", value: task.actualEndDate || "", onChange: (e) => saveTask(task.id, { actualEndDate: e.target.value }), className: "w-full px-1 py-1 rounded bg-white border border-emerald-500 text-slate-900 ring-1 ring-emerald-200 focus:ring-2 focus:ring-emerald-400 outline-none text-[11px] font-medium" }) : /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-slate-300 text-center" }, "—")) : null), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-3 py-2 min-w-[240px]" }, /* @__PURE__ */ import_react3.default.createElement(
         "input",
         {
           type: "text",
