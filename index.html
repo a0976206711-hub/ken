@@ -3963,93 +3963,13 @@
         className: `px-2.5 py-1 rounded-md font-semibold ${zoomMode === z.key ? "bg-[#1E3F35] text-white" : "text-slate-600 hover:bg-slate-100"}`
       },
       z.label
-    ))))), projectViewMode === "sheet" ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-3" }, /* @__PURE__ */ import_react3.default.createElement(
-      "form",
-      {
-        onSubmit: (e) => handleAddTask(e, currentProject.id),
-        className: "bg-white rounded-xl border border-slate-200 p-3 shadow-sm flex flex-wrap items-end gap-2"
-      },
-      /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex-1 min-w-[180px]" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u5728\u6B64\u5C08\u6848\uFF08", currentProject.name, "\uFF09\u65B0\u589E\u4EFB\u52D9"), /* @__PURE__ */ import_react3.default.createElement(
-        "input",
-        {
-          type: "text",
-          value: newTaskName,
-          onChange: (e) => setNewTaskName(e.target.value),
-          placeholder: "\u8F38\u5165\u4EFB\u52D9\u5167\u5BB9...",
-          className: "w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1E3F35]"
-        }
-      )),
-      /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-28" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u968E\u6BB5"), /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: newDesignStage,
-          onChange: (e) => {
-            const stage = e.target.value;
-            setNewDesignStage(stage);
-            const nextMajors = dynamicDesignStages[stage] || [];
-            setNewMajorItem(nextMajors[0] || "");
-            setNewSubItem("");
-          },
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-        },
-        dynamicStageNames.map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
-      )),
-      /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-36" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u5927\u9805"), /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: newMajorItem,
-          onChange: (e) => {
-            const item = e.target.value;
-            setNewMajorItem(item);
-            setNewSubItem("");
-          },
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-        },
-        /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u5927\u9805\uFF09"),
-        getMajorsForStage(newDesignStage).map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
-      )),
-      /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-36" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u7D30\u9805"), /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: newSubItem,
-          onChange: (e) => setNewSubItem(e.target.value),
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-        },
-        /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u7D30\u9805\uFF09"),
-        getSubItemsForMajor(newMajorItem, newDesignStage).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
-      )),
-      /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-28" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u72C0\u614B"), /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: newStatus,
-          onChange: (e) => setNewStatus(e.target.value),
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-        },
-        STATUS_OPTIONS.map((s) => /* @__PURE__ */ import_react3.default.createElement("option", { key: s.label, value: s.label }, s.label))
-      )),
-      /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-28" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[10px] font-semibold text-slate-500 mb-1" }, "\u7D93\u624B\u4EBA"), /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: newAssignee,
-          onChange: (e) => setNewAssignee(e.target.value),
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-        },
-        assignees.map((a) => /* @__PURE__ */ import_react3.default.createElement("option", { key: a, value: a }, a))
-      )),
-      /* @__PURE__ */ import_react3.default.createElement(
-        "button",
-        {
-          type: "submit",
-          className: "px-3 py-1.5 bg-[#1E3F35] hover:bg-[#163028] text-white text-xs font-semibold rounded-lg flex items-center gap-1 h-[30px]"
-        },
-        /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" }),
-        "\u65B0\u589E"
-      )
-    ), projectTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 p-12 text-center text-sm text-slate-400 shadow-sm" }, "\u6B64\u5C08\u6848\u8A66\u7B97\u8868\u76EE\u524D\u5C1A\u7121\u8CC7\u6599\uFF0C\u8ACB\u4F7F\u7528\u4E0A\u65B9\u8868\u55AE\u65B0\u589E\u4EFB\u52D9\u3002") : (() => {
+    ))))), projectViewMode === "sheet" ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-3" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-xs text-slate-500 font-medium px-1" }, "\u5171\u986F\u793A ", projectTasks.length, " \u7B46\u5DE5\u4F5C\uFF08\u8ACB\u76F4\u63A5\u5728\u8868\u683C\u6700\u4E0B\u65B9\u300C\uFF0B\u300D\u7A7A\u767D\u5217\u586B\u5BEB\u65B0\u589E\uFF09"), (() => {
       const activeRows = projectTasks.filter((t) => t.status !== "\u5DF2\u5B8C\u6210");
       const completedRows = projectTasks.filter((t) => t.status === "\u5DF2\u5B8C\u6210");
       return /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-5" }, renderSpreadsheetTable(activeRows, {
         showProjectCol: false,
+        showExcelAddRow: true,
+        fixedPhaseId: currentProject.id,
         showActualEndCol: false
       }), completedRows.length > 0 && /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-2 pt-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2 px-1" }, /* @__PURE__ */ import_react3.default.createElement(CircleCheck, { className: "w-4 h-4 text-emerald-600" }), /* @__PURE__ */ import_react3.default.createElement("h3", { className: "text-sm font-bold text-emerald-900" }, currentProject.name, " \u2014 \u5DF2\u5B8C\u6210\u5DE5\u4F5C\u6B78\u6A94\u5340\uFF08", completedRows.length, " \u7B46\uFF09")), renderSpreadsheetTable(completedRows, {
         showProjectCol: false,
