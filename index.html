@@ -2938,177 +2938,344 @@
         showToast("\u5132\u5B58\u5931\u6557\uFF0C\u8ACB\u78BA\u8A8D\u700F\u89BD\u5668\u8A2D\u5B9A");
       }
     };
-    const renderSpreadsheetTable = (rows, { showProjectCol = true } = {}) => {
-      const hasCompletedRow = rows.some((t) => t.status === "已完成");
+    const renderSpreadsheetTable = (rows, { showProjectCol = true, showExcelAddRow = false, fixedPhaseId = null, showActualEndCol = true } = {}) => {
       const columns = [
-        { key: "index", label: "#" },
-        { key: "name", label: "\u4EFB\u52D9\u5167\u5BB9" },
-        ...showProjectCol ? [{ key: "project", label: "\u5C08\u6848" }] : [],
-        { key: "department", label: "\u90E8\u9580" },
-        { key: "stage", label: "\u968E\u6BB5" },
-        { key: "major", label: "\u5927\u9805" },
-        { key: "subItem", label: "\u7D30\u9805" },
-        { key: "startDate", label: "\u7ACB\u6848\u65E5\u671F" },
-        { key: "dueDate", label: "\u7D50\u6848\u65E5\u671F" },
-        ...hasCompletedRow ? [{ key: "actualEndDate", label: "\u5BE6\u969B\u7D50\u6848\u65E5\u671F" }] : [],
-        { key: "status", label: "\u72C0\u614B" },
-        { key: "remarks", label: "\u8FA6\u6CC1" },
-        { key: "assignee", label: "\u7D93\u624B\u4EBA" },
-        { key: "actions", label: "\u64CD\u4F5C" }
+        { key: "index", label: "#", letter: "" },
+        { key: "name", label: "\u4EFB\u52D9\u5167\u5BB9", letter: "A" },
+        ...showProjectCol ? [{ key: "project", label: "\u5C08\u6848", letter: "B" }] : [],
+        { key: "department", label: "\u90E8\u9580", letter: showProjectCol ? "C" : "B" },
+        { key: "stage", label: "\u968E\u6BB5", letter: showProjectCol ? "D" : "C" },
+        { key: "major", label: "\u5927\u9805", letter: showProjectCol ? "E" : "D" },
+        { key: "subItem", label: "\u7D30\u9805", letter: showProjectCol ? "F" : "E" },
+        { key: "startDate", label: "\u7ACB\u6848\u65E5\u671F", letter: showProjectCol ? "G" : "F" },
+        { key: "dueDate", label: "\u7D50\u6848\u65E5\u671F", letter: showProjectCol ? "H" : "G" },
+        ...showActualEndCol ? [{ key: "actualEndDate", label: "\u5BE6\u969B\u7D50\u6848\u65E5\u671F", letter: showProjectCol ? "I" : "H" }] : [],
+        { key: "status", label: "\u72C0\u614B", letter: showActualEndCol ? showProjectCol ? "J" : "I" : showProjectCol ? "I" : "H" },
+        { key: "remarks", label: "\u8FA6\u6CC1", letter: showActualEndCol ? showProjectCol ? "K" : "J" : showProjectCol ? "J" : "I" },
+        { key: "assignee", label: "\u7D93\u624B\u4EBA", letter: showActualEndCol ? showProjectCol ? "L" : "K" : showProjectCol ? "K" : "J" },
+        { key: "actions", label: "\u64CD\u4F5C", letter: "" }
       ];
-      return /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto" }, /* @__PURE__ */ import_react3.default.createElement("table", { className: "w-full table-fixed border-collapse text-xs" }, /* @__PURE__ */ import_react3.default.createElement("thead", null, /* @__PURE__ */ import_react3.default.createElement("tr", { className: "bg-slate-100 border-b border-slate-200 text-slate-700 font-bold" }, columns.map((col) => /* @__PURE__ */ import_react3.default.createElement(
+      return /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-xl border-2 border-[#1E3F35]/30 shadow-sm overflow-x-auto" }, /* @__PURE__ */ import_react3.default.createElement("table", { className: "w-full table-fixed border-collapse text-[13px]" }, /* @__PURE__ */ import_react3.default.createElement("thead", null, /* @__PURE__ */ import_react3.default.createElement("tr", { className: "bg-[#E9ECEF] border-b border-slate-300 text-slate-500 text-[11px] font-bold" }, columns.map((col) => /* @__PURE__ */ import_react3.default.createElement(
+        "th",
+        {
+          key: `letter_${col.key}`,
+          style: { width: colWidths[col.key] },
+          className: "px-2 py-1 text-center border-r border-slate-300 last:border-r-0 select-none"
+        },
+        col.letter
+      ))), /* @__PURE__ */ import_react3.default.createElement("tr", { className: "bg-[#1E3F35] text-white font-bold border-b-2 border-[#163028]" }, columns.map((col) => /* @__PURE__ */ import_react3.default.createElement(
         "th",
         {
           key: col.key,
           style: { width: colWidths[col.key] },
-          className: "relative px-2.5 py-2.5 text-left border-r border-slate-200 last:border-r-0 select-none" + (col.key === "actualEndDate" ? " whitespace-nowrap" : "")
+          className: "relative px-2.5 py-2.5 text-left border-r border-white/20 last:border-r-0 select-none text-xs"
         },
         col.label,
         /* @__PURE__ */ import_react3.default.createElement(
           "div",
           {
             onMouseDown: (e) => startResize(col.key, e),
-            className: "absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[#1E3F35]/40"
+            className: "absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-emerald-300/60"
           }
         )
       )))), /* @__PURE__ */ import_react3.default.createElement("tbody", null, rows.map((task, idx) => {
         const stStyle = getStatusStyle(task.status);
-        return /* @__PURE__ */ import_react3.default.createElement("tr", { key: task.id, className: "border-b border-slate-100 hover:bg-slate-50/80 transition" }, /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-2.5 py-1.5 text-slate-400 border-r border-slate-100 text-center" }, idx + 1), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-          "input",
+        return /* @__PURE__ */ import_react3.default.createElement(
+          "tr",
           {
-            type: "text",
-            value: task.name,
-            onChange: (e) => saveTask(task.id, { name: e.target.value }),
-            className: "w-full px-1.5 py-1 rounded bg-transparent hover:bg-white focus:bg-white focus:ring-1 focus:ring-[#1E3F35] outline-none"
-          }
-        )), showProjectCol && /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-          "select",
-          {
-            value: task.phaseId,
-            onChange: (e) => saveTask(task.id, { phaseId: e.target.value }),
-            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none"
+            key: task.id,
+            className: `border-b border-slate-300 hover:bg-emerald-50/40 transition ${idx % 2 === 1 ? "bg-slate-50/60" : "bg-white"}`
           },
-          projects.map((p) => /* @__PURE__ */ import_react3.default.createElement("option", { key: p.id, value: p.id }, p.name))
-        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-          "select",
-          {
-            value: task.department || "\u958B\u767C\u8655",
-            onChange: (e) => saveTask(task.id, { department: e.target.value }),
-            className: "w-full px-1.5 py-1 rounded bg-slate-50 hover:bg-white border border-slate-200 outline-none text-[11px] font-medium text-slate-700"
-          },
-          deptColumns.map((d) => /* @__PURE__ */ import_react3.default.createElement("option", { key: d, value: d }, d))
-        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-          "select",
-          {
-            value: task.designStage,
-            onChange: (e) => {
-              const nextStage = e.target.value;
-              const nextMajor = (dynamicDesignStages[nextStage] || [])[0] || "";
-              saveTask(task.id, {
-                designStage: nextStage,
-                majorItem: nextMajor,
+          /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-2 py-2 text-slate-600 font-semibold border-r border-slate-300 bg-[#E9ECEF]/70 text-center text-xs" }, idx + 1),
+          /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+            "input",
+            {
+              type: "text",
+              value: task.name,
+              onChange: (e) => saveTask(task.id, { name: e.target.value }),
+              className: "w-full px-1.5 py-1 rounded bg-transparent hover:bg-white focus:bg-white focus:ring-2 focus:ring-[#1E3F35] outline-none text-xs"
+            }
+          )),
+          showProjectCol && /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+            "select",
+            {
+              value: task.phaseId,
+              onChange: (e) => saveTask(task.id, { phaseId: e.target.value }),
+              className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-xs"
+            },
+            projects.map((p) => /* @__PURE__ */ import_react3.default.createElement("option", { key: p.id, value: p.id }, p.name))
+          )),
+          /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+            "select",
+            {
+              value: task.department || "\u958B\u767C\u8655",
+              onChange: (e) => saveTask(task.id, { department: e.target.value }),
+              className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-xs"
+            },
+            deptColumns.map((d) => /* @__PURE__ */ import_react3.default.createElement("option", { key: d, value: d }, d))
+          )),
+          /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+            "select",
+            {
+              value: task.designStage,
+              onChange: (e) => {
+                const nextStage = e.target.value;
+                const nextMajor = (dynamicDesignStages[nextStage] || [])[0] || "";
+                saveTask(task.id, {
+                  designStage: nextStage,
+                  majorItem: nextMajor,
+                  subItem: ""
+                });
+              },
+              className: `w-full px-2 py-0.5 rounded border text-xs font-semibold outline-none ${STAGE_BADGE_MAP[task.designStage] || STAGE_BADGE_MAP["\u898F\u5283\u8A2D\u8A08"]}`
+            },
+            dynamicStageNames.map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
+          )),
+          /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+            "select",
+            {
+              value: task.majorItem,
+              onChange: (e) => saveTask(task.id, {
+                majorItem: e.target.value,
+                designStage: task.designStage || getStageFromMajor(e.target.value),
                 subItem: ""
-              });
+              }),
+              className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-xs"
             },
-            className: `w-full px-2 py-0.5 rounded-full border text-[11px] font-semibold outline-none ${STAGE_BADGE_MAP[task.designStage] || STAGE_BADGE_MAP["\u898F\u5283\u8A2D\u8A08"]}`
-          },
-          dynamicStageNames.map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
-        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-          "select",
-          {
-            value: task.majorItem,
-            onChange: (e) => saveTask(task.id, {
-              majorItem: e.target.value,
-              designStage: task.designStage || getStageFromMajor(e.target.value),
-              subItem: ""
-            }),
-            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
-          },
-          /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u5927\u9805\uFF09"),
-          getMajorsForStage(task.designStage).map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
-        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-          "select",
-          {
-            value: task.subItem || "",
-            onChange: (e) => saveTask(task.id, { subItem: e.target.value }),
-            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
-          },
-          /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u7D30\u9805\uFF09"),
-          getSubItemsForMajor(task.majorItem, task.designStage).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
-        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-          "input",
-          {
-            type: "date",
-            value: task.startDate,
-            onChange: (e) => saveTask(task.id, { startDate: e.target.value }),
-            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
-          }
-        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-          "input",
-          {
-            type: "date",
-            value: task.dueDate || "",
-            onChange: (e) => {
-              const nextDue = e.target.value;
-              const nextDuration = task.startDate && nextDue ? Math.max(1, Math.ceil((new Date(nextDue) - new Date(task.startDate)) / 864e5)) : task.durationDays || 14;
-              saveTask(task.id, { dueDate: nextDue, durationDays: nextDuration });
+            /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u5927\u9805\uFF09"),
+            getMajorsForStage(task.designStage).map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
+          )),
+          /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+            "select",
+            {
+              value: task.subItem || "",
+              onChange: (e) => saveTask(task.id, { subItem: e.target.value }),
+              className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-xs"
             },
-            className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-[11px]"
-          }
-        )), hasCompletedRow && /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, task.status === "已完成" ? /* @__PURE__ */ import_react3.default.createElement(
-          "input",
-          {
-            type: "date",
-            "aria-label": "實際結案日期",
-            title: "實際結案日期",
-            value: task.actualEndDate || "",
-            onChange: (e) => saveTask(task.id, { actualEndDate: e.target.value }),
-            className: "w-full px-1 py-1 rounded bg-white border border-emerald-500 text-slate-900 ring-1 ring-emerald-200 focus:ring-2 focus:ring-emerald-400 outline-none text-[11px] font-medium"
-          }
-        ) : /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-slate-300 text-center" }, "—")
-        ), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-          "select",
-          {
-            value: task.status,
-            onChange: (e) => saveTask(task.id, { status: e.target.value }),
-            className: `w-full px-2 py-0.5 rounded-full border text-[11px] font-semibold outline-none ${stStyle.bg} ${stStyle.text} ${stStyle.border}`
+            /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u7D30\u9805\uFF09"),
+            getSubItemsForMajor(task.majorItem, task.designStage).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
+          )),
+          /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+            "input",
+            {
+              type: "date",
+              value: task.startDate,
+              onChange: (e) => saveTask(task.id, { startDate: e.target.value }),
+              className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-xs"
+            }
+          )),
+          /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+            "input",
+            {
+              type: "date",
+              value: task.dueDate || "",
+              onChange: (e) => {
+                const nextDue = e.target.value;
+                const nextDuration = task.startDate && nextDue ? Math.max(1, Math.ceil((new Date(nextDue) - new Date(task.startDate)) / 864e5)) : task.durationDays || 14;
+                saveTask(task.id, { dueDate: nextDue, durationDays: nextDuration });
+              },
+              className: "w-full px-1 py-1 rounded bg-transparent hover:bg-white outline-none text-xs"
+            }
+          )),
+          showActualEndCol && /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+            "input",
+            {
+              type: "date",
+              value: task.actualEndDate || "",
+              onChange: (e) => saveTask(task.id, { actualEndDate: e.target.value }),
+              className: "w-full px-1 py-1 rounded bg-emerald-50 border border-emerald-300 focus:ring-2 focus:ring-emerald-500 outline-none text-xs font-semibold text-emerald-900"
+            }
+          )),
+          /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+            "select",
+            {
+              value: task.status,
+              onChange: (e) => {
+                const nextStatus = e.target.value;
+                const patch = { status: nextStatus };
+                if (nextStatus === "\u5DF2\u5B8C\u6210" && !task.actualEndDate) {
+                  patch.actualEndDate = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+                }
+                saveTask(task.id, patch);
+              },
+              className: `w-full px-2 py-1 rounded border text-xs font-semibold outline-none ${stStyle.bg} ${stStyle.text} ${stStyle.border}`
+            },
+            STATUS_OPTIONS.map((s) => /* @__PURE__ */ import_react3.default.createElement("option", { key: s.label, value: s.label }, s.label))
+          )),
+          /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+            "input",
+            {
+              type: "text",
+              value: task.remarks || "",
+              onChange: (e) => saveTask(task.id, { remarks: e.target.value }),
+              placeholder: "\u8F38\u5165\u8FA6\u6CC1...",
+              className: "w-full px-1.5 py-1 rounded bg-transparent hover:bg-white focus:bg-white focus:ring-2 focus:ring-[#1E3F35] outline-none text-xs"
+            }
+          )),
+          /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+            "select",
+            {
+              value: task.assignee,
+              onChange: (e) => saveTask(task.id, { assignee: e.target.value }),
+              className: "w-full px-2 py-1 rounded bg-lime-100 text-lime-900 border border-lime-300 text-xs font-semibold outline-none"
+            },
+            assignees.map((a) => /* @__PURE__ */ import_react3.default.createElement("option", { key: a, value: a }, a))
+          )),
+          /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-2 py-1" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-center gap-1" }, /* @__PURE__ */ import_react3.default.createElement(
+            "button",
+            {
+              type: "button",
+              onClick: () => jumpToGantt(task),
+              className: "p-1 text-slate-600 hover:text-[#1E3F35] hover:bg-emerald-100 rounded",
+              title: "\u8DF3\u8F49\u81F3\u5C08\u6848\u7518\u7279\u5716"
+            },
+            /* @__PURE__ */ import_react3.default.createElement(SquareChartGantt, { className: "w-4 h-4" })
+          ), /* @__PURE__ */ import_react3.default.createElement(
+            "button",
+            {
+              type: "button",
+              onClick: () => deleteTask(task.id),
+              className: "p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded",
+              title: "\u522A\u9664\u4EFB\u52D9"
+            },
+            /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-4 h-4" })
+          )))
+        );
+      }), showExcelAddRow && /* @__PURE__ */ import_react3.default.createElement("tr", { className: "bg-emerald-50/70 border-t-2 border-[#1E3F35]/40" }, /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-2 py-2 text-[#1E3F35] font-bold border-r border-slate-300 bg-emerald-100/80 text-center text-xs" }, "\uFF0B"), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+        "input",
+        {
+          type: "text",
+          value: newTaskName,
+          onChange: (e) => setNewTaskName(e.target.value),
+          onKeyDown: (e) => {
+            if (e.key === "Enter")
+              handleAddTask(e, fixedPhaseId);
           },
-          STATUS_OPTIONS.map((s) => /* @__PURE__ */ import_react3.default.createElement("option", { key: s.label, value: s.label }, s.label))
-        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-          "input",
-          {
-            type: "text",
-            value: task.remarks || "",
-            onChange: (e) => saveTask(task.id, { remarks: e.target.value }),
-            placeholder: "\u8F38\u5165\u6700\u65B0\u8FA6\u6CC1...",
-            className: "w-full px-1.5 py-1 rounded bg-transparent hover:bg-white focus:bg-white focus:ring-1 focus:ring-[#1E3F35] outline-none"
-          }
-        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1 border-r border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement(
-          "select",
-          {
-            value: task.assignee,
-            onChange: (e) => saveTask(task.id, { assignee: e.target.value }),
-            className: "w-full px-2 py-0.5 rounded-full bg-lime-100 text-lime-900 border border-lime-200 text-[11px] font-semibold outline-none"
+          placeholder: "\u8F38\u5165\u65B0\u4EFB\u52D9\u5167\u5BB9...",
+          className: "w-full px-2 py-1 rounded bg-white border border-slate-300 outline-none text-xs"
+        }
+      )), showProjectCol && /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newPhaseId,
+          onChange: (e) => setNewPhaseId(e.target.value),
+          className: "w-full px-1.5 py-1 rounded bg-white border border-slate-300 outline-none text-xs font-medium"
+        },
+        projects.map((p) => /* @__PURE__ */ import_react3.default.createElement("option", { key: p.id, value: p.id }, p.name))
+      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newDepartment,
+          onChange: (e) => setNewDepartment(e.target.value),
+          className: "w-full px-1.5 py-1 rounded bg-white border border-slate-300 outline-none text-xs font-medium"
+        },
+        deptColumns.map((d) => /* @__PURE__ */ import_react3.default.createElement("option", { key: d, value: d }, d))
+      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newDesignStage,
+          onChange: (e) => {
+            const stage = e.target.value;
+            setNewDesignStage(stage);
+            const nextMajors = dynamicDesignStages[stage] || [];
+            setNewMajorItem(nextMajors[0] || "");
+            setNewSubItem("");
           },
-          assignees.map((a) => /* @__PURE__ */ import_react3.default.createElement("option", { key: a, value: a }, a))
-        )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-2 py-1" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center justify-center gap-1" }, /* @__PURE__ */ import_react3.default.createElement(
-          "button",
-          {
-            onClick: () => jumpToGantt(task),
-            className: "p-1 text-slate-500 hover:text-[#1E3F35] hover:bg-emerald-50 rounded",
-            title: "\u8DF3\u8F49\u81F3\u5C08\u6848\u7518\u7279\u5716"
+          className: "w-full px-1.5 py-1 rounded bg-white border border-slate-300 outline-none text-xs font-medium"
+        },
+        dynamicStageNames.map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
+      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newMajorItem,
+          onChange: (e) => {
+            setNewMajorItem(e.target.value);
+            setNewSubItem("");
           },
-          /* @__PURE__ */ import_react3.default.createElement(SquareChartGantt, { className: "w-3.5 h-3.5" })
-        ), /* @__PURE__ */ import_react3.default.createElement(
-          "button",
-          {
-            onClick: () => deleteTask(task.id),
-            className: "p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded",
-            title: "\u522A\u9664\u4EFB\u52D9"
+          className: "w-full px-1.5 py-1 rounded bg-white border border-slate-300 outline-none text-xs font-medium"
+        },
+        /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u5927\u9805\uFF09"),
+        getMajorsForStage(newDesignStage).map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
+      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newSubItem,
+          onChange: (e) => setNewSubItem(e.target.value),
+          className: "w-full px-1.5 py-1 rounded bg-white border border-slate-300 outline-none text-xs font-medium"
+        },
+        /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u7D30\u9805\uFF09"),
+        getSubItemsForMajor(newMajorItem, newDesignStage).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
+      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+        "input",
+        {
+          type: "date",
+          value: newStartDate,
+          onChange: (e) => setNewStartDate(e.target.value),
+          className: "w-full px-1 py-1 rounded bg-white border border-slate-300 outline-none text-xs"
+        }
+      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+        "input",
+        {
+          type: "date",
+          value: newDueDate,
+          onChange: (e) => setNewDueDate(e.target.value),
+          className: "w-full px-1 py-1 rounded bg-white border border-slate-300 outline-none text-xs"
+        }
+      )), showActualEndCol && /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5 border-r border-slate-300" }, newStatus === "\u5DF2\u5B8C\u6210" ? /* @__PURE__ */ import_react3.default.createElement(
+        "input",
+        {
+          type: "date",
+          value: newActualEndDate,
+          onChange: (e) => setNewActualEndDate(e.target.value),
+          className: "w-full px-1 py-1 rounded bg-emerald-50 border border-emerald-300 outline-none text-xs font-semibold text-emerald-900"
+        }
+      ) : /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-center text-slate-300 text-xs select-none" }, "\u2014")), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newStatus,
+          onChange: (e) => {
+            const nextStatus = e.target.value;
+            setNewStatus(nextStatus);
+            if (nextStatus === "\u5DF2\u5B8C\u6210" && !newActualEndDate) {
+              setNewActualEndDate((/* @__PURE__ */ new Date()).toISOString().slice(0, 10));
+            } else if (nextStatus !== "\u5DF2\u5B8C\u6210") {
+              setNewActualEndDate("");
+            }
           },
-          /* @__PURE__ */ import_react3.default.createElement(Trash2, { className: "w-3.5 h-3.5" })
-        ))));
-      }))));
+          className: "w-full px-1.5 py-1 rounded bg-white border border-slate-300 outline-none text-xs font-medium"
+        },
+        STATUS_OPTIONS.map((s) => /* @__PURE__ */ import_react3.default.createElement("option", { key: s.label, value: s.label }, s.label))
+      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+        "input",
+        {
+          type: "text",
+          value: newRemarks,
+          onChange: (e) => setNewRemarks(e.target.value),
+          onKeyDown: (e) => {
+            if (e.key === "Enter")
+              handleAddTask(e, fixedPhaseId);
+          },
+          placeholder: "\u8F38\u5165\u8FA6\u6CC1...",
+          className: "w-full px-2 py-1 rounded bg-white border border-slate-300 outline-none text-xs"
+        }
+      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5 border-r border-slate-300" }, /* @__PURE__ */ import_react3.default.createElement(
+        "select",
+        {
+          value: newAssignee,
+          onChange: (e) => setNewAssignee(e.target.value),
+          className: "w-full px-1.5 py-1 rounded bg-white border border-slate-300 outline-none text-xs font-medium"
+        },
+        assignees.map((a) => /* @__PURE__ */ import_react3.default.createElement("option", { key: a, value: a }, a))
+      )), /* @__PURE__ */ import_react3.default.createElement("td", { className: "px-1.5 py-1.5" }, /* @__PURE__ */ import_react3.default.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: (e) => handleAddTask(e, fixedPhaseId),
+          className: "w-full py-1.5 px-2 bg-[#1E3F35] hover:bg-[#163028] text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1 shadow-sm"
+        },
+        /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" }),
+        "\u52A0\u5165"
+      ))))));
     };
     return /* @__PURE__ */ import_react3.default.createElement("div", { className: "min-h-screen bg-slate-50 text-slate-800 flex flex-col" }, /* @__PURE__ */ import_react3.default.createElement("header", { className: "bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-3 sticky top-0 z-30 shadow-sm" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-3 min-w-0" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-9 h-9 rounded-xl bg-[#1E3F35] text-white flex items-center justify-center shrink-0 shadow-sm" }, /* @__PURE__ */ import_react3.default.createElement(Building2, { className: "w-5 h-5" })), /* @__PURE__ */ import_react3.default.createElement("div", { className: "min-w-0" }, /* @__PURE__ */ import_react3.default.createElement("h1", { className: "text-sm font-bold text-slate-900 truncate" }, "\u5C08\u6848\u5DE5\u4F5C\u6642\u7A0B\u8207\u7E3D\u89BD\u63A7\u7BA1\u7CFB\u7D71"), /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-1.5 text-[11px] text-slate-500" }, /* @__PURE__ */ import_react3.default.createElement(
       "span",
@@ -3556,124 +3723,7 @@
       },
       /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3 h-3" }),
       "\u65B0\u589E\u7D30\u9805"
-    ))))))))), activeTab === "overview" && /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement(
-      "form",
-      {
-        onSubmit: (e) => handleAddTask(e),
-        className: "bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3"
-      },
-      /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-xs font-bold text-[#1E3F35] flex items-center gap-1.5" }, /* @__PURE__ */ import_react3.default.createElement(Sparkles, { className: "w-4 h-4" }), "\u5FEB\u901F\u65B0\u589E\u5DE5\u4F5C\uFF08\u9001\u51FA\u5F8C\u5373\u6642\u540C\u6B65\u81F3\u5C0D\u61C9\u5C08\u6848\u7368\u7ACB\u8A66\u7B97\u8868\u8207\u7518\u7279\u5716\uFF09"),
-      /* @__PURE__ */ import_react3.default.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-10 gap-2.5 items-end" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "lg:col-span-2" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u4EFB\u52D9\u5167\u5BB9 *"), /* @__PURE__ */ import_react3.default.createElement(
-        "input",
-        {
-          type: "text",
-          value: newTaskName,
-          onChange: (e) => setNewTaskName(e.target.value),
-          placeholder: "\u4F8B\u5982\uFF1A\u666F\u89C0\u5DE5\u7A0B\u5831\u50F9-\u8AC7\u7E3D\u50F9\u627F\u652C",
-          className: "w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1E3F35]"
-        }
-      )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u90E8\u9580"), /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: newDepartment,
-          onChange: (e) => setNewDepartment(e.target.value),
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-        },
-        deptColumns.map((d) => /* @__PURE__ */ import_react3.default.createElement("option", { key: d, value: d }, d))
-      )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u968E\u6BB5"), /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: newDesignStage,
-          onChange: (e) => {
-            const stage = e.target.value;
-            setNewDesignStage(stage);
-            const nextMajors = dynamicDesignStages[stage] || [];
-            setNewMajorItem(nextMajors[0] || "");
-            setNewSubItem("");
-          },
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-        },
-        dynamicStageNames.map((st) => /* @__PURE__ */ import_react3.default.createElement("option", { key: st, value: st }, st))
-      )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u5927\u9805"), /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: newMajorItem,
-          onChange: (e) => {
-            const item = e.target.value;
-            setNewMajorItem(item);
-            setNewSubItem("");
-          },
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-        },
-        /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u5927\u9805\uFF09"),
-        getMajorsForStage(newDesignStage).map(({ item }) => /* @__PURE__ */ import_react3.default.createElement("option", { key: item, value: item }, item))
-      )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u7D30\u9805"), /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: newSubItem,
-          onChange: (e) => setNewSubItem(e.target.value),
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-        },
-        /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, "\uFF08\u9078\u64C7\u7D30\u9805\uFF09"),
-        getSubItemsForMajor(newMajorItem, newDesignStage).map((sub) => /* @__PURE__ */ import_react3.default.createElement("option", { key: sub, value: sub }, sub))
-      )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u985E\u578B"), /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: newTaskType,
-          onChange: (e) => setNewTaskType(e.target.value),
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-        },
-        TASK_TYPES.map((t) => /* @__PURE__ */ import_react3.default.createElement("option", { key: t, value: t }, t))
-      )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u7ACB\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement(
-        "input",
-        {
-          type: "date",
-          value: newStartDate,
-          onChange: (e) => setNewStartDate(e.target.value),
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg"
-        }
-      )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u7D50\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement(
-        "input",
-        {
-          type: "date",
-          value: newDueDate,
-          onChange: (e) => setNewDueDate(e.target.value),
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg"
-        }
-      )), newStatus === "已完成" ? (/* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u5BE6\u969B\u7D50\u6848\u65E5\u671F"), /* @__PURE__ */ import_react3.default.createElement(
-        "input",
-        {
-          type: "date",
-          value: newActualEndDate,
-          onChange: (e) => setNewActualEndDate(e.target.value),
-          className: "w-full px-2 py-1.5 text-xs border border-emerald-500 rounded-lg bg-white text-slate-900 ring-1 ring-emerald-200 focus:ring-2 focus:ring-emerald-400 outline-none"
-        }
-      ))) : null, /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u72C0\u614B"), /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: newStatus,
-          onChange: (e) => setNewStatus(e.target.value),
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-        },
-        STATUS_OPTIONS.map((s) => /* @__PURE__ */ import_react3.default.createElement("option", { key: s.label, value: s.label }, s.label))
-      )), /* @__PURE__ */ import_react3.default.createElement("div", null, /* @__PURE__ */ import_react3.default.createElement("label", { className: "block text-[11px] font-semibold text-slate-500 mb-1" }, "\u7D93\u624B\u4EBA"), /* @__PURE__ */ import_react3.default.createElement(
-        "select",
-        {
-          value: newAssignee,
-          onChange: (e) => setNewAssignee(e.target.value),
-          className: "w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-        },
-        assignees.map((a) => /* @__PURE__ */ import_react3.default.createElement("option", { key: a, value: a }, a))
-      )), /* @__PURE__ */ import_react3.default.createElement(
-        "button",
-        {
-          type: "submit",
-          className: "px-3 py-1.5 bg-[#1E3F35] hover:bg-[#163028] text-white text-xs font-semibold rounded-lg flex items-center justify-center gap-1 shadow-sm h-[30px]"
-        },
-        /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" }),
-        "\u65B0\u589E"
-      ))
-    ), /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-full flex flex-wrap items-center gap-1.5 pb-2.5 mb-1 border-b border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs font-bold text-[#1E3F35] mr-1" }, "\u5C08\u6848\u5831\u544A\u7BE9\u9078\uFF1A"), /* @__PURE__ */ import_react3.default.createElement(
+    ))))))))), activeTab === "overview" && /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "w-full flex flex-wrap items-center gap-1.5 pb-2.5 mb-1 border-b border-slate-100" }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs font-bold text-[#1E3F35] mr-1" }, "\u5C08\u6848\u5831\u544A\u7BE9\u9078\uFF1A"), /* @__PURE__ */ import_react3.default.createElement(
       "button",
       {
         type: "button",
@@ -3787,7 +3837,19 @@
       },
       /* @__PURE__ */ import_react3.default.createElement(Building2, { className: "w-3.5 h-3.5" }),
       "\u7BA1\u7406\u90E8\u9580"
-    )), /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-xs text-slate-500 font-medium" }, "\u5171\u986F\u793A ", filteredTasks.length, " \u7B46\u5DE5\u4F5C")), renderSpreadsheetTable(filteredTasks, { showProjectCol: true })), activeTab === "meeting" && /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-2 bg-orange-50/70" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2 text-sm font-bold text-orange-900" }, /* @__PURE__ */ import_react3.default.createElement(MessageSquareWarning, { className: "w-4 h-4 text-orange-600" }), "\u6703\u8B70\u8B70\u984C\u5F59\u6574\u8868\uFF08\u540C\u9801\u5206\u6848\u6A19\u793A \u2022 \u53EF\u4E0A\u4E0B\u62D6\u52D5\u5C08\u6848\u5927\u9805\u8ABF\u6574\u8A0E\u8AD6\u9806\u5E8F\uFF09"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs font-semibold text-orange-700" }, "\u5171 ", meetingGroups.length, " \u500B\u5C08\u6848 / ", meetingTasks.length, " \u9805\u5F85\u8B70\u9805\u76EE")), meetingGroups.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-400 shadow-sm" }, "\u76EE\u524D\u6C92\u6709\u72C0\u614B\u70BA\u300C\u6703\u8B70\u8B70\u984C\u300D\u7684\u9805\u76EE\u3002") : /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-3" }, meetingGroups.map((group) => /* @__PURE__ */ import_react3.default.createElement(
+    )), /* @__PURE__ */ import_react3.default.createElement("div", { className: "text-xs text-slate-500 font-medium" }, "\u5171\u986F\u793A ", filteredTasks.length, " \u7B46\u5DE5\u4F5C\uFF08\u8ACB\u76F4\u63A5\u5728\u8868\u683C\u6700\u4E0B\u65B9\u300C\uFF0B\u300D\u7A7A\u767D\u5217\u586B\u5BEB\u65B0\u589E\uFF09")), (() => {
+      const activeRows = filteredTasks.filter((t) => t.status !== "\u5DF2\u5B8C\u6210");
+      const completedRows = filteredTasks.filter((t) => t.status === "\u5DF2\u5B8C\u6210");
+      return /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-5" }, renderSpreadsheetTable(activeRows, {
+        showProjectCol: true,
+        showExcelAddRow: true,
+        showActualEndCol: false
+      }), completedRows.length > 0 && /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-2 pt-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2 px-1" }, /* @__PURE__ */ import_react3.default.createElement(CircleCheck, { className: "w-4 h-4 text-emerald-600" }), /* @__PURE__ */ import_react3.default.createElement("h3", { className: "text-sm font-bold text-emerald-900" }, "\u5DF2\u5B8C\u6210\u5DE5\u4F5C\u6B78\u6A94\u5340\uFF08", completedRows.length, " \u7B46\uFF09"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs text-slate-500" }, "\uFF08\u5C07\u72C0\u614B\u6539\u56DE\u300C\u8655\u7406\u4E2D\u300D\u5373\u53EF\u81EA\u52D5\u79FB\u56DE\u4E0A\u65B9\u4E3B\u8868\u683C\uFF09")), renderSpreadsheetTable(completedRows, {
+        showProjectCol: true,
+        showExcelAddRow: false,
+        showActualEndCol: true
+      })));
+    })()), activeTab === "meeting" && /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-4" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-2 bg-orange-50/70" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2 text-sm font-bold text-orange-900" }, /* @__PURE__ */ import_react3.default.createElement(MessageSquareWarning, { className: "w-4 h-4 text-orange-600" }), "\u6703\u8B70\u8B70\u984C\u5F59\u6574\u8868\uFF08\u540C\u9801\u5206\u6848\u6A19\u793A \u2022 \u53EF\u4E0A\u4E0B\u62D6\u52D5\u5C08\u6848\u5927\u9805\u8ABF\u6574\u8A0E\u8AD6\u9806\u5E8F\uFF09"), /* @__PURE__ */ import_react3.default.createElement("span", { className: "text-xs font-semibold text-orange-700" }, "\u5171 ", meetingGroups.length, " \u500B\u5C08\u6848 / ", meetingTasks.length, " \u9805\u5F85\u8B70\u9805\u76EE")), meetingGroups.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-400 shadow-sm" }, "\u76EE\u524D\u6C92\u6709\u72C0\u614B\u70BA\u300C\u6703\u8B70\u8B70\u984C\u300D\u7684\u9805\u76EE\u3002") : /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-3" }, meetingGroups.map((group) => /* @__PURE__ */ import_react3.default.createElement(
       "div",
       {
         key: group.phase.id,
@@ -3983,7 +4045,17 @@
         /* @__PURE__ */ import_react3.default.createElement(Plus, { className: "w-3.5 h-3.5" }),
         "\u65B0\u589E"
       )
-    ), projectTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 p-12 text-center text-sm text-slate-400 shadow-sm" }, "\u6B64\u5C08\u6848\u8A66\u7B97\u8868\u76EE\u524D\u5C1A\u7121\u8CC7\u6599\uFF0C\u8ACB\u4F7F\u7528\u4E0A\u65B9\u8868\u55AE\u65B0\u589E\u4EFB\u52D9\u3002") : renderSpreadsheetTable(projectTasks, { showProjectCol: false })) : projectViewMode === "swimlane" ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto p-4" }, projectTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "p-10 text-center text-sm text-slate-400" }, "\u6B64\u5C08\u6848\u76EE\u524D\u5C1A\u7121\u4EFB\u52D9\uFF0C\u8ACB\u5148\u5207\u63DB\u81F3\u300C\u7368\u7ACB\u8A66\u7B97\u8868\u300D\u6216\u300C\u5DE5\u4F5C\u7E3D\u89BD\u300D\u65B0\u589E\u5DE5\u4F5C\u3002") : /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-3 min-w-[720px]" }, dynamicStageNames.map((stage) => {
+    ), projectTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 p-12 text-center text-sm text-slate-400 shadow-sm" }, "\u6B64\u5C08\u6848\u8A66\u7B97\u8868\u76EE\u524D\u5C1A\u7121\u8CC7\u6599\uFF0C\u8ACB\u4F7F\u7528\u4E0A\u65B9\u8868\u55AE\u65B0\u589E\u4EFB\u52D9\u3002") : (() => {
+      const activeRows = projectTasks.filter((t) => t.status !== "\u5DF2\u5B8C\u6210");
+      const completedRows = projectTasks.filter((t) => t.status === "\u5DF2\u5B8C\u6210");
+      return /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-5" }, renderSpreadsheetTable(activeRows, {
+        showProjectCol: false,
+        showActualEndCol: false
+      }), completedRows.length > 0 && /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-2 pt-2" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "flex items-center gap-2 px-1" }, /* @__PURE__ */ import_react3.default.createElement(CircleCheck, { className: "w-4 h-4 text-emerald-600" }), /* @__PURE__ */ import_react3.default.createElement("h3", { className: "text-sm font-bold text-emerald-900" }, currentProject.name, " \u2014 \u5DF2\u5B8C\u6210\u5DE5\u4F5C\u6B78\u6A94\u5340\uFF08", completedRows.length, " \u7B46\uFF09")), renderSpreadsheetTable(completedRows, {
+        showProjectCol: false,
+        showActualEndCol: true
+      })));
+    })()) : projectViewMode === "swimlane" ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto p-4" }, projectTasks.length === 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "p-10 text-center text-sm text-slate-400" }, "\u6B64\u5C08\u6848\u76EE\u524D\u5C1A\u7121\u4EFB\u52D9\uFF0C\u8ACB\u5148\u5207\u63DB\u81F3\u300C\u7368\u7ACB\u8A66\u7B97\u8868\u300D\u6216\u300C\u5DE5\u4F5C\u7E3D\u89BD\u300D\u65B0\u589E\u5DE5\u4F5C\u3002") : /* @__PURE__ */ import_react3.default.createElement("div", { className: "space-y-3 min-w-[720px]" }, dynamicStageNames.map((stage) => {
       const stageTasks = projectTasks.filter((t) => t.designStage === stage);
       return /* @__PURE__ */ import_react3.default.createElement(
         "div",
